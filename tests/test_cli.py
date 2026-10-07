@@ -3770,6 +3770,10 @@ def test_inspect_run_command_returns_metadata_json(tmp_path: Path) -> None:
 
     project = yaml.safe_load((project_dir / "project.yaml").read_text())
     central_meta = project_dir / project["templates"][0]["meta"]
+    collected_by_workspace = run_cli("collect", str(visible_path), "--format", "json", cwd=tmp_path)
+    assert collected_by_workspace.returncode == 0, collected_by_workspace.stderr
+    assert json.loads(collected_by_workspace.stdout)["project_updated"] is True
+
     collected_by_meta = run_cli("collect", str(central_meta), "--format", "json", cwd=tmp_path)
     assert collected_by_meta.returncode == 0, collected_by_meta.stderr
     assert json.loads(collected_by_meta.stdout)["project_updated"] is True

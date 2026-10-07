@@ -1744,6 +1744,17 @@ def collect_run_outputs(
         project_obj = load_project(project)
     elif project is None:
         project_obj = discover_project()
+        if project_obj is None:
+            run_ref_path = Path(run_ref).expanduser()
+            if run_ref_path.exists():
+                start = run_ref_path.resolve()
+                if start.is_file():
+                    start = start.parent
+                for candidate in (start, *start.parents):
+                    project_file = candidate / "project.yaml"
+                    if project_file.exists():
+                        project_obj = load_project(project_file)
+                        break
     else:
         project_obj = project
 

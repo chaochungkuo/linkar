@@ -50,6 +50,7 @@ linkar run methods --refresh</code></pre>
     <pre><code>linkar collect ./demultiplex
 linkar collect fastqc_001 --state failed
 linkar collect fastqc_001 --format yaml</code></pre>
+    <p>An explicit rendered-workspace path can be collected from any current directory; Linkar searches its parents for <code>project.yaml</code>.</p>
   </article>
   <article class="command-card">
     <h3><code>linkar clean [TARGET]</code></h3>
