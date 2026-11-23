@@ -60,6 +60,11 @@ Use `flag` for an opt-in CLI switch with a fixed `false` default. Users enable i
 the option name, such as `--prepare`; unlike `bool`, it does not take a `true` or `false` value.
 Flags are one-shot actions and return to `false` on the next run when omitted.
 
+For `path` and `list[path]`, declare `stage: copy` when a rendered bundle must contain an auditable
+input snapshot, such as a samplesheet or configuration file. Declare `stage: reference` for large
+data that should remain at its original location. Copied inputs retain their original basename and
+are referenced by a relative path from the rendered launcher.
+
 ## Declared outputs
 
 Outputs are how Linkar records what a template produced.

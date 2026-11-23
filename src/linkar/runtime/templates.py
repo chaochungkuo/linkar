@@ -155,6 +155,16 @@ def load_template(
             raise TemplateValidationError(
                 f"Template flag param '{key}' must have default false in {spec_path}"
             )
+        stage = spec.get("stage")
+        if stage is not None:
+            if stage not in {"copy", "reference"}:
+                raise TemplateValidationError(
+                    f"Template param '{key}' stage must be copy or reference in {spec_path}"
+                )
+            if param_type not in {"path", "list[path]"}:
+                raise TemplateValidationError(
+                    f"Template param '{key}' can only declare stage for path or list[path] in {spec_path}"
+                )
 
     outputs = data.get("outputs") or {}
     if not isinstance(outputs, dict):

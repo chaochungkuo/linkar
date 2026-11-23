@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import pty
@@ -578,6 +579,23 @@ def localized_render_path(
     return candidate
 
 
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def staged_file_record(source_path: Path, target: Path, output_dir: Path) -> dict[str, Any]:
+    return {
+        "original_path": str(source_path.resolve()),
+        "snapshot_path": f"./{target.relative_to(output_dir).as_posix()}",
+        "render_sha256": file_sha256(target),
+        "size_bytes": target.stat().st_size,
+    }
+
+
 def localize_render_params(
     template: TemplateSpec,
     resolved_params: dict[str, Any],
@@ -587,7 +605,8 @@ def localize_render_params(
     localized = dict(resolved_params)
     for key, spec in template.params.items():
         provenance = param_provenance.get(key) or {}
-        if provenance.get("source") != "binding":
+        stage = (spec or {}).get("stage")
+        if stage == "reference" or (stage != "copy" and provenance.get("source") != "binding"):
             continue
         param_type = (spec or {}).get("type", "str")
         value = localized.get(key)
@@ -599,12 +618,13 @@ def localize_render_params(
                     shutil.copy2(source_path, target)
                 except OSError as exc:
                     raise ExecutionError(
-                        f"Could not copy bound file parameter '{key}' into the rendered bundle: "
+                        f"Could not copy staged file parameter '{key}' into the rendered bundle: "
                         f"{source_path} -> {target}\n"
                         f"{exc}\n"
                         "Check the source and output directory permissions, or choose a different directory with --outdir."
                     ) from exc
                 localized[key] = f"./{target.name}"
+                provenance["staged_file"] = staged_file_record(source_path, target, output_dir)
         elif param_type == "list[path]" and isinstance(value, list):
             localized_items: list[str] = []
             changed = False
@@ -616,18 +636,53 @@ def localize_render_params(
                         shutil.copy2(source_path, target)
                     except OSError as exc:
                         raise ExecutionError(
-                            f"Could not copy bound file parameter '{key}' item {idx} into the rendered bundle: "
+                            f"Could not copy staged file parameter '{key}' item {idx} into the rendered bundle: "
                             f"{source_path} -> {target}\n"
                             f"{exc}\n"
                             "Check the source and output directory permissions, or choose a different directory with --outdir."
                         ) from exc
                     localized_items.append(f"./{target.name}")
+                    provenance.setdefault("staged_files", []).append(
+                        staged_file_record(source_path, target, output_dir)
+                    )
                     changed = True
                 else:
                     localized_items.append(item)
             if changed:
                 localized[key] = localized_items
     return localized
+
+
+def refresh_staged_file_provenance(metadata: dict[str, Any], outdir: Path) -> None:
+    provenance = metadata.get("param_provenance")
+    if not isinstance(provenance, dict):
+        return
+    for item in provenance.values():
+        if not isinstance(item, dict):
+            continue
+        records: list[dict[str, Any]] = []
+        staged_file = item.get("staged_file")
+        if isinstance(staged_file, dict):
+            records.append(staged_file)
+        staged_files = item.get("staged_files")
+        if isinstance(staged_files, list):
+            records.extend(record for record in staged_files if isinstance(record, dict))
+        for record in records:
+            snapshot_path = record.get("snapshot_path")
+            if not isinstance(snapshot_path, str) or not snapshot_path:
+                continue
+            candidate = (outdir / snapshot_path).resolve()
+            try:
+                candidate.relative_to(outdir.resolve())
+            except ValueError:
+                record["missing_at_collection"] = True
+                continue
+            if not candidate.is_file():
+                record["missing_at_collection"] = True
+                continue
+            execution_sha256 = file_sha256(candidate)
+            record["execution_sha256"] = execution_sha256
+            record["manually_modified_after_render"] = execution_sha256 != record.get("render_sha256")
 
 
 def project_record_paths(project: Project, instance_id: str) -> tuple[Path, Path]:
@@ -1773,6 +1828,7 @@ def collect_run_outputs(
     metadata["outputs"] = outputs
     metadata["collected_at"] = utc_now().isoformat()
     metadata["state"] = state
+    refresh_staged_file_provenance(metadata, outdir)
     write_json(meta_path, metadata)
     project_updated = maybe_update_project_outputs(meta_path, outputs, project_obj, state=state)
     return {

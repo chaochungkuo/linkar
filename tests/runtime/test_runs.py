@@ -292,9 +292,80 @@ def test_localize_render_params_reports_bound_file_copy_failures(
         )
 
     message = str(exc_info.value)
-    assert "Could not copy bound file parameter 'samplesheet'" in message
+    assert "Could not copy staged file parameter 'samplesheet'" in message
     assert "cannot preserve metadata" in message
     assert "--outdir" in message
+
+
+def test_render_stage_copy_snapshots_explicit_file_and_tracks_manual_edits(tmp_path: Path) -> None:
+    template_dir = make_template(
+        tmp_path / "templates",
+        "staged_input_demo",
+        "#!/usr/bin/env bash\nset -euo pipefail\n",
+    )
+    spec_path = template_dir / "linkar_template.yaml"
+    spec_path.write_text(
+        spec_path.read_text(encoding="utf-8").replace(
+            "  name:\n    type: str\n    required: true",
+            "  samplesheet:\n    type: path\n    required: true\n    stage: copy",
+        ),
+        encoding="utf-8",
+    )
+    source_file = tmp_path / "RunManifest.csv"
+    source_file.write_text("sample,lane\nS1,1\n", encoding="utf-8")
+
+    result = render_template(
+        template_dir,
+        params={"samplesheet": str(source_file)},
+        outdir=tmp_path / "rendered",
+    )
+    outdir = Path(result["history_outdir"])
+    snapshot = outdir / "RunManifest.csv"
+    meta_path = outdir / ".linkar" / "meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    staged = meta["param_provenance"]["samplesheet"]["staged_file"]
+
+    assert snapshot.read_text(encoding="utf-8") == "sample,lane\nS1,1\n"
+    assert meta["params"]["samplesheet"] == "./RunManifest.csv"
+    assert staged["original_path"] == str(source_file.resolve())
+    assert staged["snapshot_path"] == "./RunManifest.csv"
+    assert len(staged["render_sha256"]) == 64
+
+    snapshot.write_text("sample,lane\nS1,1\nS2,2\n", encoding="utf-8")
+    collect_run_outputs(outdir, state="rendered")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    staged = meta["param_provenance"]["samplesheet"]["staged_file"]
+    assert staged["execution_sha256"] != staged["render_sha256"]
+    assert staged["manually_modified_after_render"] is True
+
+
+def test_render_stage_reference_keeps_explicit_file_external(tmp_path: Path) -> None:
+    template_dir = make_template(
+        tmp_path / "templates",
+        "referenced_input_demo",
+        "#!/usr/bin/env bash\nset -euo pipefail\n",
+    )
+    spec_path = template_dir / "linkar_template.yaml"
+    spec_path.write_text(
+        spec_path.read_text(encoding="utf-8").replace(
+            "  name:\n    type: str\n    required: true",
+            "  input_h5ad:\n    type: path\n    required: true\n    stage: reference",
+        ),
+        encoding="utf-8",
+    )
+    source_file = tmp_path / "matrix.h5ad"
+    source_file.write_bytes(b"matrix")
+
+    result = render_template(
+        template_dir,
+        params={"input_h5ad": str(source_file)},
+        outdir=tmp_path / "rendered",
+    )
+    outdir = Path(result["history_outdir"])
+    meta = json.loads((outdir / ".linkar" / "meta.json").read_text(encoding="utf-8"))
+    assert meta["params"]["input_h5ad"] == str(source_file.resolve())
+    assert not (outdir / "matrix.h5ad").exists()
+    assert "staged_file" not in meta["param_provenance"]["input_h5ad"]
 
 
 def test_render_shell_wrapper_detection_only_applies_to_script_sh_entries(tmp_path: Path) -> None:
