@@ -22,6 +22,10 @@ environments are not silently replaced. Editable and Pixi installs use their own
 maintenance workflow. `--check` inspects temporary clones without changing live
 installations or pack caches. Add `--format json` or `--format yaml` for structured
 component outcomes and private receipt paths.
+Version 0.10.1 recognizes pipx's exact manager-generated
+`["--force-reinstall"]` receipt after `install --force`. Subsequent updates remain
+supported, while other custom pip options or malformed receipts still block
+automatic maintenance.
 
 Unresolved `applying`/`needs_attention` receipts, or invalid receipt files, block
 subsequent checks and applies before network qualification. Review the real
