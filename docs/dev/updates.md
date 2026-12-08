@@ -39,6 +39,11 @@ environments. Receipts and manager-reported environment directories must identif
 the exact running environment. Recorded extras such as `mcp` are preserved.
 Pipx injected packages/custom pip arguments and uv additional requirements/options
 require manual maintenance rather than silently dropping custom settings.
+Linkar 0.10.1 accepts the exact pipx receipt list `["--force-reinstall"]`, which
+pipx 1.4 records automatically after `install --force`, as well as an empty list.
+This keeps subsequent updates supported after the first forced installation.
+Other flags, combinations, repeated flags and malformed receipt values remain
+unsupported; their custom behavior is never silently discarded.
 
 Editable checkouts, local/archive installations, Pixi, ordinary pip environments,
 unknown receipts, different owners, alternate Git sources and source/metadata

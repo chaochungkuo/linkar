@@ -253,6 +253,29 @@ def test_pipx_detection_preserves_extras_and_targets_exact_environment(installat
         "linkar[mcp] @ git+https://github.com/chaochungkuo/linkar.git@" + "b" * 40]
 
 
+@pytest.mark.parametrize("pip_args", [[], ["--force-reinstall"]])
+def test_pipx_manager_generated_force_receipt_remains_updateable(installation_context, pip_args):
+    prefix = installation_context
+    (prefix / "pipx_metadata.json").write_text(json.dumps({"main_package": {
+        "package": "linkar", "package_or_url": "linkar", "pip_args": pip_args}}))
+    value = install.detect_installation()
+    assert value.manager == "pipx" and value.reason is None
+    assert value.install_command("b" * 40) == ["/fake/pipx", "install", "--force",
+        "linkar @ git+https://github.com/chaochungkuo/linkar.git@" + "b" * 40]
+
+
+@pytest.mark.parametrize("pip_args", ["--force-reinstall", None, {}, ["--force-reinstall", "--no-deps"],
+                                     ["--index-url", "https://example.invalid"], ["--force-reinstall", "--force-reinstall"]])
+def test_pipx_genuine_or_malformed_custom_arguments_remain_blocked(installation_context, pip_args):
+    prefix = installation_context
+    (prefix / "pipx_metadata.json").write_text(json.dumps({"main_package": {
+        "package": "linkar", "package_or_url": "linkar", "pip_args": pip_args}}))
+    value = install.detect_installation()
+    assert value.reason
+    with pytest.raises(UpdateError, match="pip arguments"):
+        value.install_command("b" * 40)
+
+
 @pytest.mark.parametrize("problem", ["suffix", "injected", "target", "editable", "plain", "fork", "local", "archive"])
 def test_unsupported_installations_never_generate_update_command(installation_context, monkeypatch, problem):
     prefix = installation_context

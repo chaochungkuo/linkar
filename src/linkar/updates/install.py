@@ -110,8 +110,13 @@ def detect_installation() -> Installation:
             package = receipt["main_package"]
             if not isinstance(package, dict):
                 raise UpdateError("Invalid pipx package receipt")
+            pip_args = package.get("pip_args", [])
+            # pipx 1.4 adds this exact flag to its own receipt for install --force.
+            # It is also our supported update command; treating it as custom
+            # would make every successful update disable the next one.
+            standard_pip_args = isinstance(pip_args, list) and pip_args in ([], ["--force-reinstall"])
             if (package.get("package") != "linkar" or package.get("suffix")
-                    or package.get("pip_args") or receipt.get("injected_packages")
+                    or not standard_pip_args or receipt.get("injected_packages")
                     or package.get("include_apps") is False):
                 raise UpdateError("Custom pipx suffix, pip arguments or injected packages require manual maintenance")
             spec = package.get("package_or_url", "linkar")
