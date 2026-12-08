@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import codecs
 import os
 import pty
 import re
@@ -42,6 +43,7 @@ from linkar.runtime.shared import (
     write_json,
 )
 from linkar.runtime.templates import combined_configured_pack_entries, load_template
+from linkar.runtime.process_output import BoundedLog, OutputTail
 
 
 def next_instance_id(template_id: str, project: Project | None = None) -> str:
@@ -210,6 +212,7 @@ def load_template_outputs_contract(outdir: Path, metadata: dict[str, Any]) -> di
 
 RUNTIME_BUNDLE_EXCLUDES = {
     ".git",
+    ".linkar",
     ".pixi",
     ".rattler-cache",
     ".pytest_cache",
@@ -980,22 +983,14 @@ def execute_subprocess(
     verbose: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], Any, Any]:
     started_at = utc_now()
-    if not verbose:
-        completed = subprocess.run(
-            command,
-            cwd=cwd,
-            env=env,
-            check=False,
-            text=True,
-            capture_output=True,
-        )
-        finished_at = utc_now()
-        return completed, started_at, finished_at
-
-    if should_use_pty_for_verbose_output():
+    log_root = (Path(env["LINKAR_PROJECT_DIR"]) / ".linkar" / "logs" /
+                env.get("LINKAR_INSTANCE_ID", "execution")) if env.get("LINKAR_PROJECT_DIR") else cwd / ".linkar" / "logs"
+    log_root.mkdir(parents=True, exist_ok=True)
+    if verbose and should_use_pty_for_verbose_output():
         master_fd, slave_fd = pty.openpty()
         os.set_blocking(master_fd, False)
-        stdout_chunks: list[str] = []
+        stdout_chunks = OutputTail()
+        log = BoundedLog(log_root / "stdout.log")
         try:
             process = subprocess.Popen(
                 command,
@@ -1027,6 +1022,7 @@ def execute_subprocess(
                     had_output = True
                     text = chunk.decode(errors="replace")
                     stdout_chunks.append(text)
+                    log.append(chunk)
                     sys.stdout.write(text)
                     sys.stdout.flush()
             if process_exited and not had_output:
@@ -1038,7 +1034,7 @@ def execute_subprocess(
         completed = subprocess.CompletedProcess(
             args=command,
             returncode=process.wait(),
-            stdout="".join(stdout_chunks),
+            stdout=stdout_chunks.text(),
             stderr="",
         )
         return completed, started_at, finished_at
@@ -1049,37 +1045,53 @@ def execute_subprocess(
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
-        bufsize=1,
+        text=False,
     )
-    stdout_chunks: list[str] = []
-    stderr_chunks: list[str] = []
+    stdout_chunks = OutputTail()
+    stderr_chunks = OutputTail()
+    logs = [BoundedLog(log_root / name) for name in ("stdout.log", "stderr.log")]
 
-    def pump(stream: Any, sink: Any, chunks: list[str]) -> None:
+    def pump(stream: Any, sink: Any, chunks: OutputTail, log: BoundedLog) -> None:
         if stream is None:
             return
         try:
-            for line in stream:
+            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            while True:
+                data = stream.read1(16384)
+                if not data:
+                    final = decoder.decode(b"", final=True)
+                    chunks.append(final)
+                    if verbose:
+                        sink.write(final)
+                        sink.flush()
+                    break
+                line = decoder.decode(data)
                 chunks.append(line)
-                sink.write(line)
-                sink.flush()
+                log.append(data)
+                if verbose:
+                    sink.write(line)
+                    sink.flush()
+        except OSError as exc:
+            log.error = exc
         finally:
             stream.close()
 
-    stdout_thread = threading.Thread(target=pump, args=(process.stdout, sys.stdout, stdout_chunks))
-    stderr_thread = threading.Thread(target=pump, args=(process.stderr, sys.stderr, stderr_chunks))
+    stdout_thread = threading.Thread(target=pump, args=(process.stdout, sys.stdout, stdout_chunks, logs[0]))
+    stderr_thread = threading.Thread(target=pump, args=(process.stderr, sys.stderr, stderr_chunks, logs[1]))
     stdout_thread.start()
     stderr_thread.start()
     returncode = process.wait()
     stdout_thread.join()
     stderr_thread.join()
+    if any(log.error for log in logs):
+        raise ExecutionError("Could not persist bounded execution logs")
 
     finished_at = utc_now()
     completed = subprocess.CompletedProcess(
         args=command,
         returncode=returncode,
-        stdout="".join(stdout_chunks),
-        stderr="".join(stderr_chunks),
+        stdout=stdout_chunks.text(),
+        stderr=stderr_chunks.text(),
     )
     return completed, started_at, finished_at
 
@@ -1204,6 +1216,8 @@ def infer_metadata_state(metadata: dict[str, Any], meta_path: Path) -> str:
             runtime = json.loads(runtime_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             runtime = {}
+        if runtime.get("state") in {"running", "interrupted"}:
+            return runtime["state"]
         success = runtime.get("success")
         if success is True:
             run_mode = metadata.get("run_mode")
@@ -1765,6 +1779,10 @@ def collect_run_outputs(
             project_obj = load_project(project_file)
     metadata = json.loads(meta_path.read_text(encoding="utf-8"))
     outdir = metadata_workspace(metadata, meta_path, project_obj)
+    if metadata.get("machine_execution"):
+        raise ProjectValidationError(
+            "Machine-owned executions are finalized by the machine runner; collect cannot change their state."
+        )
     declared_outputs = metadata.get("declared_outputs") or {"results_dir": {}}
     outputs = collect_outputs_from_declared(declared_outputs, outdir)
     contract_outputs = load_template_outputs_contract(outdir, metadata)
@@ -1957,12 +1975,19 @@ def run_template(
             )
 
     command = build_run_command(template, output_dir, resolved_params, instance_id, project_obj)
-    completed, started_at, finished_at = execute_subprocess(
-        command,
-        cwd=output_dir,
-        env=env,
-        verbose=verbose,
-    )
+    write_json(runtime_path, {"command": command, "cwd": str(output_dir),
+                              "state": "running", "success": None, "returncode": None,
+                              "started_at": utc_now().isoformat(), "finished_at": None})
+    try:
+        completed, started_at, finished_at = execute_subprocess(
+            command, cwd=output_dir, env=env, verbose=verbose,
+        )
+    except BaseException:
+        # A caller interruption does not prove that every child process exited.
+        write_json(runtime_path, {"command": command, "cwd": str(output_dir),
+                                  "state": "interrupted", "success": None,
+                                  "returncode": None, "finished_at": None})
+        raise
 
     write_json(
         runtime_path,
@@ -1971,6 +1996,7 @@ def run_template(
             "cwd": str(output_dir),
             "returncode": completed.returncode,
             "success": completed.returncode == 0,
+            "state": "completed" if completed.returncode == 0 else "failed",
             "started_at": started_at.isoformat(),
             "finished_at": finished_at.isoformat(),
             "duration_seconds": (finished_at - started_at).total_seconds(),

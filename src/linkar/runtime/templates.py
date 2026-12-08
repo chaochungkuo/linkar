@@ -173,6 +173,10 @@ def load_template(
             raise TemplateValidationError(
                 f"Template output '{key}' cannot declare both 'path' and 'glob' in {spec_path}"
             )
+        if "required" in spec and type(spec["required"]) is not bool:
+            raise TemplateValidationError(f"Template output '{key}' required must be boolean")
+        if "min_count" in spec and (type(spec["min_count"]) is not int or spec["min_count"] < 0 or "glob" not in spec):
+            raise TemplateValidationError(f"Template output '{key}' min_count requires a glob and nonnegative integer")
         if "path" in spec and (not isinstance(spec["path"], str) or not spec["path"].strip()):
             raise TemplateValidationError(
                 f"Template output '{key}' path must be a non-empty string in {spec_path}"

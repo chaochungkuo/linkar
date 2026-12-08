@@ -1,5 +1,14 @@
 # linkar
 
+## Reliable local automation (0.9)
+
+Supervised clients can use `python -m linkar.machine capabilities`, followed by
+`prepare`, `execute` and `status` with `--request /absolute/request.json`.
+This additive POSIX interface emits JSON on stdout and preserves a single-launch
+fence per workspace. It does not schedule remote work. See
+[the machine execution contract](docs/dev/machine-execution.md) for frozen inputs,
+bounded logs, required outputs and interrupted-execution recovery.
+
 `linkar` stands for `LINKing All Resources`.
 
 It is a lightweight runtime for reusable computational templates, with a human-friendly CLI and a machine-readable execution model designed for reliable AI-agent use. The current implementation provides:
