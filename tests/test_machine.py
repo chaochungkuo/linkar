@@ -352,6 +352,16 @@ def test_manual_output_capture_retains_only_bounded_tail(tmp_path):
     assert sum(path.stat().st_size for path in (tmp_path / ".linkar/logs").glob("stdout.log*")) <= 2 * 1024 * 1024
 
 
+def test_zero_exit_with_remaining_output_writer_is_not_success(request_file):
+    doc = document(request_file)
+    script = Path(doc["pack"]) / "templates/demo/script.sh"
+    script.write_text(script.read_text() + "sleep 30 &\nexit 0\n")
+    prepare(doc)
+    result = execute(doc)
+    assert result["state"] == "failed" and result["returncode"] == 0
+    assert result["failure_code"] == "descendant_processes"
+
+
 @pytest.mark.parametrize("field,value", [("schema_version", True), ("execution_id", "../escape"),
                                         ("template_id", "../escape"), ("unknown", 1)])
 def test_invalid_requests_fail_before_workspace_creation(request_file, field, value):

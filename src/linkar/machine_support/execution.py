@@ -269,6 +269,11 @@ def execute(document: dict[str, Any]) -> dict[str, Any]:
                     thread.join(timeout=DRAIN_SECONDS)
                 if any(thread.is_alive() for thread in threads):
                     raise MachineError("needs_attention", "Descendant log pipes remain open")
+                # The shell's zero exit did not establish completion of its
+                # remaining children. Killing a possible output writer cannot
+                # produce a validated success for this attempt.
+                return transition(document, "failed", success=False, returncode=returncode,
+                                  failure_code="descendant_processes", finished_at=now())
             if any(log.error for log in logs):
                 raise MachineError("needs_attention", "Execution logs could not be persisted")
             log_fields = {"stdout_bytes": logs[0].total, "stderr_bytes": logs[1].total}
