@@ -35,14 +35,24 @@ ANSI_CONTROL = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 def run_cli(
     *args: str,
     cwd: Path,
-    env_extra: dict[str, str] | None = None,
+    env_extra: dict[str, str | None] | None = None,
     input_text: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT / "src")
     env.setdefault("LINKAR_HOME", str(cwd / ".linkar-home-test"))
+    # Most subprocess assertions describe plain CLI semantics. Do not inherit
+    # the CI runner's terminal/color configuration into those child processes;
+    # callers testing styled output can opt in explicitly through env_extra.
+    env.update({"NO_COLOR": "1", "TERM": "dumb", "COLUMNS": "80", "TERMINAL_WIDTH": "80"})
+    env.pop("FORCE_COLOR", None)
+    env.pop("PY_COLORS", None)
     if env_extra:
-        env.update(env_extra)
+        for key, value in env_extra.items():
+            if value is None:
+                env.pop(key, None)
+            else:
+                env[key] = value
     return subprocess.run(
         [sys.executable, "-m", "linkar.cli", *args],
         cwd=cwd,
@@ -67,7 +77,10 @@ def run_git(*args: str, cwd: Path) -> None:
 
 def run_help_cli(*args: str, expect_color: bool = False, **kwargs) -> subprocess.CompletedProcess[str]:
     """Assert help semantics independently of terminal style escape sequences."""
-    completed = run_cli(*args, **kwargs)
+    color = os.environ.get("FORCE_COLOR") == "1"
+    environment = {"TERM": "xterm-256color", "FORCE_COLOR": "1" if color else "0",
+                   "NO_COLOR": None if color else "1", **kwargs.pop("env_extra", {})}
+    completed = run_cli(*args, env_extra=environment, **kwargs)
     if expect_color:
         assert ANSI_CONTROL.search(completed.stdout), "Forced-color help must exercise styled output"
     completed.stdout = ANSI_CONTROL.sub("", completed.stdout)
