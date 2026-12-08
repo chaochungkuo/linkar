@@ -330,6 +330,17 @@ def test_fifo_request_is_rejected_without_blocking(tmp_path):
     assert result.returncode == 1
 
 
+def test_fifo_prepared_definition_is_rejected_without_blocking(request_file):
+    doc = document(request_file)
+    prepare(doc)
+    path = Path(doc["workspace"]) / ".linkar/machine/prepared.json"
+    path.unlink()
+    os.mkfifo(path)
+    result = run_cli(request_file, "execute")
+    assert result.returncode == 1
+    assert json.loads(result.stdout)["error"]["code"] == "invalid_state"
+
+
 def test_manual_run_has_prestart_record_and_interrupt_is_not_success(request_file, monkeypatch, tmp_path):
     doc = document(request_file)
     monkeypatch.chdir(tmp_path)
