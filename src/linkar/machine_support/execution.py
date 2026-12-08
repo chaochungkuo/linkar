@@ -1,6 +1,8 @@
 """Durable local preparation and single-launch execution, without a scheduler."""
 from __future__ import annotations
 
+from linkar.runtime.maintenance import execution_guard
+
 import fcntl
 import json
 import os
@@ -108,6 +110,7 @@ def transition(document: dict[str, Any], value: str, **fields: Any) -> dict[str,
     return repair_pending(document, result)
 
 
+@execution_guard
 def prepare(document: dict[str, Any]) -> dict[str, Any]:
     with workspace_lock(document):
         if (root(document) / "state.json").exists():
@@ -188,6 +191,7 @@ def validate_outputs(workspace: Path, declared: dict[str, Any]) -> dict[str, Any
     return outputs
 
 
+@execution_guard
 def execute(document: dict[str, Any]) -> dict[str, Any]:
     with workspace_lock(document):
         current = repair_pending(document, state(document))

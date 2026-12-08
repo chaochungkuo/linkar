@@ -4,6 +4,34 @@ description: Commands, subcommands, common examples, and structured output suppo
 order: 11
 ---
 
+## Update Linkar and global packs
+
+From version 0.10:
+
+```bash
+linkar update --check
+linkar update
+linkar update --all --check
+linkar update --all
+```
+
+`update` targets this supported current-user pipx/uv installation. `--all` also
+updates registered global pack caches; existing Project revision locks are retained.
+Local checkouts, explicit tag/commit pack references and custom/unknown installation
+environments are not silently replaced. Editable and Pixi installs use their own
+maintenance workflow. `--check` inspects temporary clones without changing live
+installations or pack caches. Add `--format json` or `--format yaml` for structured
+component outcomes and private receipt paths.
+
+Targets use stable releases, or a successful-CI main SHA when no release exists.
+Preflight validates pack structure and optional `compatibility.linkar` version
+requirements. Legacy packs without declarations are marked `not_declared`.
+Running jobs launched through version 0.10 coordinate with updates using the same
+`LINKAR_HOME`; older jobs/direct shell scripts require explicit maintenance.
+Partial failures report which components changed instead of claiming rollback.
+
+Use `linkar pack update ID` to deliberately change a Project's locked pack revision.
+
 Use this page when you know the command family you need. Use the guides when you want a worked
 path from a fresh project to a completed run.
 

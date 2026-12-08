@@ -65,6 +65,36 @@ Alternative for `uv` users:
 uv tool install git+https://github.com/chaochungkuo/linkar.git
 ```
 
+## Updating Linkar and global packs (0.10)
+
+```bash
+linkar update --check          # inspect Linkar updates
+linkar update                  # update this supported pipx/uv installation
+linkar update --all --check    # also inspect every registered global pack
+linkar update --all            # update Linkar and global pack caches
+```
+
+The updater selects the latest stable GitHub release, or a successful-CI `main`
+commit when no release exists. It preflights every selected target, preserves
+installation extras, skips local and explicitly pinned packs, and never rewrites
+Project locks. Editable/Pixi/plain-pip installs and custom manager environments
+require their original maintenance workflow. `--check` changes no installation,
+cache or configuration; disposable Git staging still needs network access.
+
+Updating a Project's recorded pack revision remains an explicit operation:
+
+```bash
+linkar pack update izkf_pack
+```
+
+New Linkar executions and updates sharing `LINKAR_HOME` coordinate through a
+maintenance lock. Older installations and directly launched `run.sh` scripts do
+not participate; stop/drain those explicitly before upgrading. Failed updates
+report each component and retain a private receipt, without claiming rollback of
+external installer operations. See [update behavior](docs/dev/updates.md).
+
+## First project
+
 Then start with the shortest useful flow:
 
 ```bash

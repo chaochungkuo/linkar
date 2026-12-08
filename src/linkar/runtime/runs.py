@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from linkar.runtime.maintenance import execution_guard
+
 import json
 import codecs
 import os
@@ -1805,6 +1807,7 @@ def collect_run_outputs(
     }
 
 
+@execution_guard
 def test_template(
     template_ref: str | Path,
     project: str | Path | Project | None = None,
@@ -1916,6 +1919,7 @@ def test_template(
     }
 
 
+@execution_guard
 def run_template(
     template_ref: str | Path,
     params: dict[str, Any] | None = None,
@@ -2081,6 +2085,7 @@ def run_template(
     }
 
 
+@execution_guard
 def render_template(
     template_ref: str | Path,
     params: dict[str, Any] | None = None,

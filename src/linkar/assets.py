@@ -56,8 +56,9 @@ def parse_remote_ref(ref: str) -> tuple[str, str | None]:
     if ref.startswith("git+"):
         raw = ref.split("git+", 1)[1]
         if raw.startswith(("http://", "https://", "ssh://", "file://")):
+            path_start = raw.find("/", raw.find("://") + 3)
             base, sep, revision = ref.rpartition("@")
-            if sep and base:
+            if sep and path_start >= 0 and raw.rfind("@") > path_start:
                 return base, revision
             return ref, None
         marker = ".git@"
@@ -182,6 +183,12 @@ def resolve_asset_ref_at_revision(ref: str, revision: str | None) -> ResolvedAss
 
 
 def update_remote_asset(ref: str) -> AssetUpdateResult:
+    from linkar.runtime.maintenance import maintenance_lock
+    with maintenance_lock(exclusive=True):
+        return _update_remote_asset(ref)
+
+
+def _update_remote_asset(ref: str) -> AssetUpdateResult:
     if not is_remote_asset_ref(ref):
         asset = resolve_asset_ref(ref)
         return AssetUpdateResult(
