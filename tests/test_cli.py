@@ -29,6 +29,7 @@ from linkar.ui import CliUI, THEME
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ANSI_CONTROL = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 def run_cli(
@@ -62,6 +63,32 @@ def run_git(*args: str, cwd: Path) -> None:
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
+
+
+def run_help_cli(*args: str, expect_color: bool = False, **kwargs) -> subprocess.CompletedProcess[str]:
+    """Assert help semantics independently of terminal style escape sequences."""
+    completed = run_cli(*args, **kwargs)
+    if expect_color:
+        assert ANSI_CONTROL.search(completed.stdout), "Forced-color help must exercise styled output"
+    completed.stdout = ANSI_CONTROL.sub("", completed.stdout)
+    completed.stderr = ANSI_CONTROL.sub("", completed.stderr)
+    return completed
+
+
+@pytest.fixture(params=[False, True], ids=["plain", "color"])
+def help_environment(request, monkeypatch):
+    # Rich-click also reads TERMINAL_WIDTH. A stable width keeps semantic text
+    # assertions independent of the runner's inherited terminal dimensions.
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.setenv("TERMINAL_WIDTH", "80")
+    monkeypatch.setenv("TERM", "xterm-256color")
+    if request.param:
+        monkeypatch.delenv("NO_COLOR", raising=False)
+        monkeypatch.setenv("FORCE_COLOR", "1")
+    else:
+        monkeypatch.setenv("NO_COLOR", "1")
+        monkeypatch.delenv("FORCE_COLOR", raising=False)
+    return request.param
 
 
 def load_project_run_meta(project_dir: Path, index: int = -1) -> dict[str, object]:
@@ -1157,9 +1184,9 @@ def test_project_init_rejects_path_and_name_together(tmp_path: Path) -> None:
     assert "Use either PATH or --name, not both" in completed.stderr
 
 
-def test_help_output_is_clean_and_descriptive(tmp_path: Path) -> None:
+def test_help_output_is_clean_and_descriptive(tmp_path: Path, help_environment: bool) -> None:
     env = {"LINKAR_HOME": str(tmp_path / "home")}
-    configured = run_cli(
+    configured = run_help_cli(
         "config",
         "pack",
         "add",
@@ -1171,7 +1198,7 @@ def test_help_output_is_clean_and_descriptive(tmp_path: Path) -> None:
     )
     assert configured.returncode == 0, configured.stderr
 
-    root_help = run_cli("--help", cwd=tmp_path)
+    root_help = run_help_cli("--help", cwd=tmp_path, expect_color=help_environment)
     assert root_help.returncode == 0, root_help.stderr
     assert "human-friendly CLI" in root_help.stdout
     assert "machine-readable" in root_help.stdout
@@ -1182,7 +1209,7 @@ def test_help_output_is_clean_and_descriptive(tmp_path: Path) -> None:
     assert "linkar mcp serve" in root_help.stdout
     assert "╭─ Options" in root_help.stdout
 
-    run_help = run_cli("run", "--help", cwd=tmp_path, env_extra=env)
+    run_help = run_help_cli("run", "--help", cwd=tmp_path, env_extra=env)
     assert run_help.returncode == 0, run_help.stderr
     assert "Run templates. Render-mode templates reuse the visible project bundle" in run_help.stdout
     assert "raw" not in run_help.stdout
@@ -1190,18 +1217,18 @@ def test_help_output_is_clean_and_descriptive(tmp_path: Path) -> None:
     assert "╭─ Options" in run_help.stdout
     assert "╭─ Commands" in run_help.stdout
 
-    render_help = run_cli("render", "--help", cwd=tmp_path, env_extra=env)
+    render_help = run_help_cli("render", "--help", cwd=tmp_path, env_extra=env)
     assert render_help.returncode == 0, render_help.stderr
     assert "Render template bundles without executing them." in render_help.stdout
     assert "raw" not in render_help.stdout
     assert "╭─ Options" in render_help.stdout
     assert "╭─ Commands" in render_help.stdout
 
-    mcp_help = run_cli("mcp", "--help", cwd=tmp_path)
+    mcp_help = run_help_cli("mcp", "--help", cwd=tmp_path)
     assert mcp_help.returncode == 0, mcp_help.stderr
     assert "local MCP server" in mcp_help.stdout
 
-    project_init_help = run_cli("project", "init", "--help", cwd=tmp_path)
+    project_init_help = run_help_cli("project", "init", "--help", cwd=tmp_path)
     assert project_init_help.returncode == 0, project_init_help.stderr
     assert "use --name to create a new" in project_init_help.stdout.lower()
     assert "directory automatically." in project_init_help.stdout.lower()
@@ -1209,7 +1236,7 @@ def test_help_output_is_clean_and_descriptive(tmp_path: Path) -> None:
     assert "--name" in project_init_help.stdout
     assert "PROJECT_NAME" in project_init_help.stdout
 
-    raw_help = run_cli("run", "raw", "--help", cwd=tmp_path)
+    raw_help = run_help_cli("run", "raw", "--help", cwd=tmp_path)
     assert raw_help.returncode == 0, raw_help.stderr
     assert "Run any template by id or path" in raw_help.stdout
     assert "TEMPLATE" in raw_help.stdout
@@ -2463,7 +2490,7 @@ printf 'two %s\n' "${NAME}" > "${LINKAR_RESULTS_DIR}/out.txt"
     assert project["templates"][0]["pack"]["id"] == "pack_two"
 
 
-def test_dynamic_template_help_exposes_template_specific_options(tmp_path: Path) -> None:
+def test_dynamic_template_help_exposes_template_specific_options(tmp_path: Path, help_environment: bool) -> None:
     pack_root = tmp_path / "pack"
     make_template(
         pack_root / "templates",
@@ -2476,7 +2503,7 @@ printf '%s\n' "${THREADS}" > "${LINKAR_RESULTS_DIR}/threads.txt"
 """,
     )
     project_dir = tmp_path / "project"
-    init = run_cli("project", "init", str(project_dir), cwd=tmp_path)
+    init = run_help_cli("project", "init", str(project_dir), cwd=tmp_path)
     assert init.returncode == 0, init.stderr
 
     project_file = project_dir / "project.yaml"
@@ -2484,7 +2511,7 @@ printf '%s\n' "${THREADS}" > "${LINKAR_RESULTS_DIR}/threads.txt"
     project["packs"] = [{"ref": str(pack_root)}]
     project_file.write_text(yaml.safe_dump(project, sort_keys=False))
 
-    completed = run_cli("run", "fastqc", "--help", cwd=project_dir)
+    completed = run_help_cli("run", "fastqc", "--help", cwd=project_dir, expect_color=help_environment)
     assert completed.returncode == 0, completed.stderr
     assert "--input" in completed.stdout
     assert "PATH" in completed.stdout
