@@ -81,6 +81,9 @@ def detect_installation() -> Installation:
             result.reason = "Editable checkout: update Git and its environment explicitly; local changes are never reset"
             return result
         origin = direct.get("url")
+        if origin and not direct.get("vcs_info"):
+            result.reason = "Local/archive installation source requires explicit maintenance with its original installer"
+            return result
         if origin and direct.get("vcs_info"):
             actual, expected = urlsplit(origin), urlsplit(SOURCE_URL)
             same_github = (actual.hostname == expected.hostname == "github.com"

@@ -253,7 +253,7 @@ def test_pipx_detection_preserves_extras_and_targets_exact_environment(installat
         "linkar[mcp] @ git+https://github.com/chaochungkuo/linkar.git@" + "b" * 40]
 
 
-@pytest.mark.parametrize("problem", ["suffix", "injected", "target", "editable", "plain", "fork"])
+@pytest.mark.parametrize("problem", ["suffix", "injected", "target", "editable", "plain", "fork", "local", "archive"])
 def test_unsupported_installations_never_generate_update_command(installation_context, monkeypatch, problem):
     prefix = installation_context
     receipt = {"main_package": {"package": "linkar", "package_or_url": "linkar"}}
@@ -263,6 +263,8 @@ def test_unsupported_installations_never_generate_update_command(installation_co
     if problem == "target": monkeypatch.setattr(install, "command_output", lambda _: "/wrong/venvs")
     if problem == "editable": monkeypatch.setattr(FakeDistribution, "direct", {"dir_info": {"editable": True}})
     if problem == "fork": monkeypatch.setattr(FakeDistribution, "direct", {"url":"https://github.com/other/linkar.git", "vcs_info":{"commit_id":"a"*40}})
+    if problem == "local": monkeypatch.setattr(FakeDistribution, "direct", {"url": "file:///synthetic/source", "dir_info": {}})
+    if problem == "archive": monkeypatch.setattr(FakeDistribution, "direct", {"url": "https://example.invalid/custom-linkar.zip", "archive_info": {}})
     value = install.detect_installation()
     assert value.reason
     with pytest.raises(UpdateError): value.install_command("b" * 40)
@@ -345,3 +347,121 @@ def test_stable_release_uses_tag_and_checks_package_version(tmp_path, monkeypatc
     monkeypatch.setattr(source, "SOURCE_URL", repo.as_uri())
     monkeypatch.setattr(source, "github_json", lambda *a, **k: {"tag_name": "v0.10.0"})
     assert source.linkar_candidate(tmp_path / "staged")["revision"] == sha
+
+
+@pytest.mark.parametrize("problem", ["applying", "needs_attention", "malformed", "future_version", "fifo", "symlink"])
+def test_unresolved_receipt_blocks_check_and_apply_before_network(update_context, monkeypatch, problem):
+    home, _, _, calls = update_context
+    directory = home / "update-receipts"
+    directory.mkdir(parents=True, mode=0o700)
+    receipt = directory / "previous.json"
+    if problem == "fifo":
+        os.mkfifo(receipt)
+    elif problem == "symlink":
+        target = home / "external.json"
+        target.write_text("{}")
+        receipt.symlink_to(target)
+    else:
+        content = {"kind": "update", "schema_version": 1, "ok": False,
+                   "outcome": problem, "linkar": {"status": "updating"}, "packs": []}
+        if problem == "future_version":
+            content.update(schema_version=2, outcome="completed", ok=True, linkar={"status": "updated"})
+        receipt.write_text("{" if problem == "malformed" else json.dumps(content))
+    before = sorted(path.name for path in directory.iterdir())
+    monkeypatch.setattr(service, "linkar_candidate", lambda *_: pytest.fail("Network check must remain fenced"))
+    for check in (True, False):
+        result = service.perform_update(check=check)
+        assert not result["ok"] and result["outcome"] == "blocked"
+        assert result["unresolved_receipts"] == [str(receipt)]
+        assert sorted(path.name for path in directory.iterdir()) == before
+    assert not calls
+
+
+def test_completed_receipt_allows_a_later_update_and_own_receipt_does_not_block(update_context):
+    home, _, _, calls = update_context
+    first = service.perform_update()
+    assert first["ok"]
+    assert json.loads(Path(first["receipt"]).read_text())["outcome"] == "completed"
+    second = service.perform_update()
+    assert second["ok"] and first["receipt"] != second["receipt"] and len(calls) == 2
+    assert len(list((home / "update-receipts").glob("*.json"))) == 2
+
+
+def test_configuration_changed_during_installation_stops_pack_mutation(tmp_path, update_context, monkeypatch):
+    home, _, _, _ = update_context
+    ref = make_pack(tmp_path / "origin")
+    before = update_remote_asset(ref).after
+    configure(home, [ref])
+    (tmp_path / "origin/new.txt").write_text("new")
+    commit(tmp_path / "origin")
+    monkeypatch.setattr(service, "apply_installation", lambda *_: (home / "config.yaml").write_text("packs: []\n"))
+    monkeypatch.setattr(service, "install_pack", lambda *_: pytest.fail("Changed configuration must stop pack apply"))
+    result = service.perform_update(all_packs=True)
+    assert not result["ok"] and result["linkar"]["status"] == "updated"
+    assert "configuration changed" in result["message"]
+    assert git(asset_cache_dir(ref), "rev-parse", "HEAD") == before
+
+
+@pytest.mark.parametrize("change", ["origin", "branch"])
+def test_pack_identity_changed_during_self_installation_stops_cache_apply(tmp_path, update_context, monkeypatch, change):
+    home, _, _, _ = update_context
+    ref = make_pack(tmp_path / "origin")
+    before = update_remote_asset(ref).after
+    configure(home, [ref])
+    (tmp_path / "origin/new.txt").write_text("new")
+    commit(tmp_path / "origin")
+    def concurrent_change(*_):
+        if change == "origin":
+            git(asset_cache_dir(ref), "remote", "set-url", "origin", "https://example.invalid/another.git")
+        else:
+            git(asset_cache_dir(ref), "checkout", "-b", "different")
+    monkeypatch.setattr(service, "apply_installation", concurrent_change)
+    result = service.perform_update(all_packs=True)
+    assert not result["ok"] and result["packs"][0]["status"] == "needs_attention"
+    assert git(asset_cache_dir(ref), "rev-parse", "HEAD") == before
+
+
+def test_unchanged_commit_on_wrong_branch_is_a_preflight_blocker(tmp_path, update_context):
+    home, _, _, calls = update_context
+    ref = make_pack(tmp_path / "origin")
+    before = update_remote_asset(ref).after
+    configure(home, [ref])
+    git(asset_cache_dir(ref), "checkout", "-b", "different")
+    result = service.perform_update(all_packs=True)
+    assert not result["ok"] and "branch differs" in result["packs"][0]["message"]
+    assert not calls and git(asset_cache_dir(ref), "rev-parse", "HEAD") == before
+
+
+def test_inflight_receipt_records_unknown_after_and_blocks_other_receipts(tmp_path, update_context, monkeypatch):
+    home, _, _, _ = update_context
+    ref = make_pack(tmp_path / "origin")
+    before = update_remote_asset(ref).after
+    configure(home, [ref])
+    (tmp_path / "origin/new.txt").write_text("new")
+    commit(tmp_path / "origin")
+    def interruption(*_):
+        directory = home / "update-receipts"
+        active = json.loads(next(directory.glob("*.json")).read_text())
+        assert active["linkar"]["status"] == "updating"
+        assert active["linkar"]["after"] is None and active["linkar"]["after_revision"] is None
+        (directory / "another.json").write_text(json.dumps({"kind": "update", "ok": False, "outcome": "applying"}))
+    monkeypatch.setattr(service, "apply_installation", interruption)
+    result = service.perform_update(all_packs=True)
+    assert not result["ok"] and "Another unresolved" in result["message"]
+    assert git(asset_cache_dir(ref), "rev-parse", "HEAD") == before
+
+
+@pytest.mark.parametrize("problem", ["ci_identity", "python_requirement"])
+def test_invalid_candidate_metadata_fails_closed(tmp_path, monkeypatch, problem):
+    repo = tmp_path / "origin"
+    make_pack(repo)
+    requirement = "broken!" if problem == "python_requirement" else ">=3.9"
+    (repo / "pyproject.toml").write_text('[project]\nname="linkar"\nversion="0.10.0"\nrequires-python="' + requirement + '"\n')
+    sha = commit(repo)
+    monkeypatch.setattr(source, "SOURCE_URL", repo.as_uri())
+    success = {"id": "invalid" if problem == "ci_identity" else 1, "head_sha": sha,
+               "head_branch": "main", "event": "push", "path": ".github/workflows/ci.yml",
+               "status": "completed", "conclusion": "success"}
+    monkeypatch.setattr(source, "github_json", lambda path, **_: None if path == "releases/latest" else {"workflow_runs": [success]})
+    with pytest.raises(UpdateError, match="metadata|requirement"):
+        source.linkar_candidate(tmp_path / "staged")

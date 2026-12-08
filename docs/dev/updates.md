@@ -3,6 +3,8 @@
 Linkar 0.10 adds `linkar update`, `linkar update --all`, and check-only planning.
 Updates run with the current user's permissions; no sudo, service enrollment,
 remote server changes or automatic Project scanning is involved.
+Versions predating this command need one explicit upgrade through their original
+installer before `linkar update` is available.
 
 ## Commands and scope
 
@@ -38,8 +40,9 @@ the exact running environment. Recorded extras such as `mcp` are preserved.
 Pipx injected packages/custom pip arguments and uv additional requirements/options
 require manual maintenance rather than silently dropping custom settings.
 
-Editable checkouts, Pixi, ordinary pip environments, unknown receipts, different
-owners, alternate Git sources and source/metadata mismatches are not guessed. The command explains the
+Editable checkouts, local/archive installations, Pixi, ordinary pip environments,
+unknown receipts, different owners, alternate Git sources and source/metadata
+mismatches are not guessed. The command explains the
 manual maintenance requirement when an upgrade is available. Pack-only maintenance
 remains available through existing commands. There is no forced reset or sudo.
 
@@ -79,12 +82,17 @@ Linkar alone before a second `--all` check can understand the new pack.
 
 Legacy packs remain supported. Their report says `compatibility: not_declared`:
 structural validation is not a claim of scientific/pipeline compatibility. This
-change does not add declarations to izkf_pack or certify vendor conversions.
+declaration does not certify vendor conversions or prove scientific equivalence
+between processing profiles.
 
 Only fast-forward cache updates are allowed. Dirty/untracked changes, a mismatched
-branch or divergent history block the whole preflight. Existing ignored files are
+source/branch or divergent history block the whole preflight. Existing ignored files are
 not overwritten by a merge. All targets are inspected before any installation
 mutation; Project locks and global registration bytes are retained.
+Before each mutation, the updater rechecks global configuration and unresolved
+receipts; immediately before each existing-cache update it also verifies the
+cache's origin, branch, revision and clean state. A change during self-installation
+stops remaining pack updates without claiming the earlier installation was undone.
 
 ## Active work, outcomes and recovery
 
@@ -111,8 +119,32 @@ failure exit nonzero.
 A private JSON receipt under `LINKAR_HOME/update-receipts/` records intent before
 mutation and results after every operation. An interrupted or failed installer may
 have partially changed its environment: inspect it and the receipt before retrying.
+Receipts with `applying` or `needs_attention` outcomes, unsupported schemas,
+unreadable/nonregular files or incomplete JSON block both a new check and a new
+apply before network qualification. The current operation excludes only its own
+new receipt from these checks. In-flight records leave their verified-after
+identities null until the external operation has been verified.
 Retain installer-managed recovery material; a receipt is not a backup. Installer
 timeout/interruption terminates its process group, but cannot undo completed writes.
+
+### Resolve an interrupted update
+
+1. Stop other maintenance and verify that the original installer and its child
+   processes have finished. A released parent lock does not prove that the
+   installer stopped.
+2. Read the named receipt privately. Inspect the actual installation version and
+   Git origin commit through its environment's isolated Python, plus each affected
+   pack's HEAD, origin, branch and working-tree state. Repair uncertain state using
+   the original installer or explicit Git maintenance. Do not start a second
+   updater while the first external operation could still be active.
+3. Only after resolving that exact operation, move its receipt to a private
+   `update-receipts-resolved/` directory under the same Linkar home, retaining the
+   file and an operator recovery note. That archive is outside the active receipt
+   scan. Do not delete the audit record or mark an unknown operation completed to
+   bypass the fence; a malformed receipt requires the same inspection.
+4. Run `linkar update --all --check --format json`, review the fresh plan, then
+   explicitly apply it if appropriate. Archiving a receipt authorizes no automatic
+   replay, rollback, service activation or pipeline execution.
 
 The updater does not run scientific pipelines, test real sequencing data, activate
 services or update upstream pipeline environments during installation.

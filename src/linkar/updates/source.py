@@ -15,6 +15,7 @@ except ImportError:  # Python 3.9/3.10
     import tomli as tomllib
 
 from packaging.version import Version
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from linkar.errors import LinkarError
 
@@ -100,6 +101,8 @@ def linkar_candidate(destination: Path) -> dict:
                       if run.get("head_sha") == sha and run.get("head_branch") == "main"
                       and run.get("event") in {"push", "workflow_dispatch"}
                       and run.get("path") == ".github/workflows/ci.yml"]
+        if any(type(run.get("id")) is not int or type(run.get("run_attempt", 1)) is not int for run in candidates):
+            raise UpdateError("Invalid GitHub CI run identity metadata")
         latest = max(candidates, key=lambda run: (run.get("id", 0), run.get("run_attempt", 0)), default=None)
         if latest is None or latest.get("status") != "completed" or latest.get("conclusion") != "success":
             raise UpdateError("No stable release and latest main commit has no successful completed CI")
@@ -114,9 +117,16 @@ def linkar_candidate(destination: Path) -> dict:
         version = Version(metadata["version"])
     except ValueError as exc:
         raise UpdateError("Candidate has an invalid package version") from exc
+    requirement = metadata.get("requires-python", "")
+    if not isinstance(requirement, str):
+        raise UpdateError("Candidate has an invalid Python requirement")
+    try:
+        SpecifierSet(requirement)
+    except InvalidSpecifier as exc:
+        raise UpdateError("Candidate has an invalid Python requirement") from exc
     if version.is_prerelease or version.is_devrelease:
         raise UpdateError("Automatic updates select stable versions only")
     if tag and version != Version(tag.removeprefix("v")):
         raise UpdateError("Release tag and package version disagree")
     return {"version": str(version), "revision": sha,
-            "source": "release" if tag else "ci_main", "requires_python": metadata.get("requires-python", "")}
+            "source": "release" if tag else "ci_main", "requires_python": requirement}

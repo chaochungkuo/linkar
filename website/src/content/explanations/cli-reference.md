@@ -23,6 +23,14 @@ maintenance workflow. `--check` inspects temporary clones without changing live
 installations or pack caches. Add `--format json` or `--format yaml` for structured
 component outcomes and private receipt paths.
 
+Unresolved `applying`/`needs_attention` receipts, or invalid receipt files, block
+subsequent checks and applies before network qualification. Review the real
+installer and cache state, stop any surviving installer processes, and retain the
+resolved receipt in a private `update-receipts-resolved/` archive before planning
+another update. No interrupted operation is automatically replayed. The updater
+also rechecks configuration and existing cache identity before mutation; changes
+after self-installation stop remaining pack updates without claiming rollback.
+
 Targets use stable releases, or a successful-CI main SHA when no release exists.
 Preflight validates pack structure and optional `compatibility.linkar` version
 requirements. Legacy packs without declarations are marked `not_declared`.

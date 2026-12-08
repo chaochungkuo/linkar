@@ -92,6 +92,9 @@ maintenance lock. Older installations and directly launched `run.sh` scripts do
 not participate; stop/drain those explicitly before upgrading. Failed updates
 report each component and retain a private receipt, without claiming rollback of
 external installer operations. See [update behavior](docs/dev/updates.md).
+Unresolved update receipts block subsequent checks and updates until their actual
+installer/cache state is reviewed and the receipt is retained in the resolved
+archive. Releasing a process lock alone does not establish a safe retry.
 
 ## First project
 

@@ -22,6 +22,7 @@ from linkar.runtime.shared import find_pack_spec_path, load_yaml, write_json
 from linkar.errors import LinkarError
 from .install import apply_installation, detect_installation
 from .source import UpdateError, git, linkar_candidate, stage_repository
+from .receipts import unresolved_receipts
 
 
 def pack_check(root: Path, version: str) -> str:
@@ -60,7 +61,7 @@ def plan_packs(config, temporary: Path, version: str, all_packs: bool) -> tuple[
             cache = asset_cache_dir(ref)
             before = None
             if cache.exists():
-                if cache.is_symlink() or not (cache / ".git").is_dir():
+                if cache.is_symlink() or (cache / ".git").is_symlink() or not (cache / ".git").is_dir():
                     raise UpdateError("Pack cache is not an owned Git checkout")
                 if git("status", "--porcelain", "--untracked-files=all", cwd=cache):
                     raise UpdateError("Pack cache has local changes; update stopped without resetting them")
@@ -74,18 +75,21 @@ def plan_packs(config, temporary: Path, version: str, all_packs: bool) -> tuple[
                 continue
             base, requested = parse_remote_ref(ref)
             url = github_clone_url(base) if base.startswith("github:") else git_clone_url(base)
+            if before and git("remote", "get-url", "origin", cwd=cache) != url:
+                raise UpdateError("Pack cache origin differs from the registered source")
             staged = temporary / f"pack-{index}"
             after, branch = stage_repository(url, staged, requested)
             public.update(target_revision=after, compatibility=pack_check(staged, version))
             if requested and branch is None:
                 public.update(status="pinned", message="Explicit tag/commit is retained; choose a different reference explicitly")
                 continue
-            if before == after:
-                continue
             if before:
                 current_branch = git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=cache, allow_failure=True)
                 if current_branch != branch:
                     raise UpdateError("Cached branch differs from the registered branch; inspect it manually")
+            if before == after:
+                continue
+            if before:
                 # The staged clone has complete history; no shallow false negatives.
                 try:
                     git("merge-base", "--is-ancestor", before, after, cwd=staged)
@@ -102,7 +106,10 @@ def plan_packs(config, temporary: Path, version: str, all_packs: bool) -> tuple[
 def install_pack(action: dict) -> None:
     cache, before = action["cache"], action["before"]
     if before:
-        if (git("rev-parse", "HEAD", cwd=cache) != before
+        if (cache.is_symlink() or (cache / ".git").is_symlink() or not (cache / ".git").is_dir()
+                or git("remote", "get-url", "origin", cwd=cache) != action["url"]
+                or git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=cache, allow_failure=True) != action["branch"]
+                or git("rev-parse", "HEAD", cwd=cache) != before
                 or git("status", "--porcelain", "--untracked-files=all", cwd=cache)):
             raise UpdateError("Pack cache changed after preflight; it was not overwritten")
         git("fetch", str(action["staged"]), action["after"], cwd=cache)
@@ -117,7 +124,7 @@ def install_pack(action: dict) -> None:
             git("update-ref", f"refs/remotes/origin/{action['branch']}", action["after"], cwd=staged_cache)
             git("symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{action['branch']}", cwd=staged_cache)
             git("branch", "--set-upstream-to", f"origin/{action['branch']}", cwd=staged_cache)
-            if cache.exists():
+            if cache.exists() or cache.is_symlink():
                 raise UpdateError("Pack cache appeared during update; inspect concurrent maintenance")
             staged_cache.rename(cache)
         finally:
@@ -128,15 +135,20 @@ def install_pack(action: dict) -> None:
 
 
 def perform_update(*, all_packs: bool = False, check: bool = False) -> dict:
-    report = {"kind": "update", "ok": True, "check": check, "packs": [],
+    report = {"kind": "update", "schema_version": 1, "ok": True, "check": check, "packs": [],
               "project_locks": "unchanged", "receipt": None}
     # Check mode uses only disposable staging; no global config/cache/lock writes.
     guard = nullcontext() if check else maintenance_lock(exclusive=True)
     with guard, tempfile.TemporaryDirectory(prefix="linkar-update-") as temporary:
         installation = detect_installation()
         current = {"manager": installation.manager, "before": installation.version,
-                   "before_revision": installation.revision, "status": "unchanged"}
+                   "before_revision": installation.revision, "status": "unchanged", "target": None}
         report["linkar"] = current
+        unresolved = unresolved_receipts(linkar_home_dir())
+        if unresolved:
+            current.update(status="blocked", message="Unresolved update receipts require operator recovery before another update")
+            report.update(ok=False, outcome="blocked", unresolved_receipts=unresolved)
+            return report
         candidate = linkar_candidate(Path(temporary) / "linkar")
         current.update(target=candidate["version"], target_revision=candidate["revision"],
                        after=installation.version, after_revision=installation.revision, source=candidate["source"])
@@ -174,15 +186,24 @@ def perform_update(*, all_packs: bool = False, check: bool = False) -> dict:
         report["receipt"] = str(receipt)
         report["outcome"] = "applying"
         write_json(receipt, report)
+
+        def recheck_context():
+            if (config.path.read_bytes() if config.path.exists() else None) != config_bytes:
+                raise UpdateError("Global configuration changed after preflight; remaining changes were stopped")
+            if unresolved_receipts(linkar_home_dir(), exclude=receipt):
+                raise UpdateError("Another unresolved update receipt appeared; remaining changes were stopped")
+
         try:
             if upgrade:
-                current["status"] = "updating"
+                recheck_context()
+                current.update(status="updating", after=None, after_revision=None)
                 write_json(receipt, report)
                 apply_installation(installation, candidate)
                 current.update(status="updated", after=candidate["version"], after_revision=candidate["revision"])
                 write_json(receipt, report)
             for action in actions:
-                action["report"]["status"] = "updating"
+                recheck_context()
+                action["report"].update(status="updating", after=None)
                 write_json(receipt, report)
                 install_pack(action)
                 action["report"].update(status="updated", after=action["after"])
