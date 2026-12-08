@@ -64,6 +64,7 @@ from linkar.mcp_server import main as serve_mcp
 from linkar.runtime.projects import missing_project_error
 from linkar.server import parse_api_token_specs, serve
 from linkar.ui import CliUI
+from linkar.updates.service import perform_update
 
 if hasattr(click, "rich_click"):
     click.rich_click.STYLE_OPTION = "bold cyan"
@@ -110,6 +111,37 @@ def app(ctx: click.Context) -> None:
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())
         ctx.exit(0)
+
+
+@app.command("update")
+@click.option("--all", "all_packs", is_flag=True, help="Also update every registered global pack; retain Project locks.")
+@click.option("--check", is_flag=True, help="Stage and inspect available updates without changing the installation or pack caches.")
+@click.option("--format", "output_format", type=click.Choice(["rich", "json", "yaml"]), default="rich", show_default=True)
+@handle_linkar_errors
+def update_command(all_packs: bool, check: bool, output_format: str, ui: CliUI) -> None:
+    """Update this Linkar installation using its original supported installer."""
+    result = perform_update(all_packs=all_packs, check=check)
+    if output_format == "rich":
+        installation = result["linkar"]
+        rows = [("Mode", "Check only" if check else "Update"),
+                ("Installer", installation["manager"]),
+                ("Linkar", f"{installation['before']} -> {installation['target']} ({installation['status']})")]
+        if installation.get("message"):
+            rows.append(("Installation", installation["message"]))
+        for pack in result["packs"]:
+            rows.append((str(pack["id"]), f"{pack['status']}: {pack.get('message', pack.get('target_revision', 'checked'))}"))
+            if pack.get("compatibility") == "not_declared":
+                rows.append((f"{pack['id']} compatibility", "Not declared; structural checks only"))
+        if result.get("message"):
+            rows.append(("Attention", result["message"]))
+        if result.get("receipt"):
+            rows.append(("Receipt", result["receipt"]))
+        rows.append(("Project locks", "Unchanged"))
+        ui.print_summary_panel("Linkar update", rows)
+    else:
+        ui.print_data(result, format=output_format)
+    if not result["ok"]:
+        raise click.exceptions.Exit(1)
 
 
 @app.group("pack")
