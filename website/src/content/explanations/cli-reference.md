@@ -4,6 +4,47 @@ description: Commands, subcommands, common examples, and structured output suppo
 order: 11
 ---
 
+## Discover available updates and terminal notices
+
+From 0.11:
+
+```bash
+linkar updates
+linkar updates --refresh --format json
+linkar updates --project /path/to/project --refresh --format yaml
+linkar updates --pack github:owner/pack --refresh
+```
+
+`updates` reads cached observations; `--refresh` reads stable GitHub release
+metadata and pack remote revisions. No clone, fetch, installation, binding
+execution or Project lock change occurs. Global registrations and the selected
+current-directory/explicit Project are included. Local checkout discovery follows
+its configured upstream; it never maintains those files. Pinned references stay
+pinned. Different pack commits mean `upstream_changed`, not qualified compatibility
+or proven fast-forward ancestry.
+
+JSON/YAML expose version/revision identities, Unix UTC check timestamps, null
+unknown availability, per-component errors/staleness, and
+`qualification: not_evaluated`. Cached reads never create state or contact remotes.
+`complete` requires fresh successful observations. Explicit refresh errors return
+nonzero while retaining last-good metadata. This is a read interface future
+clients can consume; no SeqWatch integration is activated.
+
+Interactive CLI commands print known notices on stderr after their normal output.
+Metadata refresh runs in a detached worker at most once per 24 hours; a cold-cache
+invocation starts discovery for later commands. Stale notices are labeled cached.
+Pipes, JSON/YAML output, completion, MCP and server commands suppress notices and
+background work. The machine interface remains unchanged.
+
+Use `LINKAR_NO_UPDATE_CHECK=1` to disable automatic notices/refresh, or
+`LINKAR_OFFLINE=1` to also disallow explicit discovery network requests. This does
+not make arbitrary templates offline. Discovery uses bounded probes and a worker
+watchdog; network/cache failures cannot change the original command's result.
+Nothing is automatically installed. Use `linkar update --check` for full
+qualification before maintenance.
+Remote refresh/background notices require POSIX locking; cached reads and
+ordinary CLI help remain available without that worker platform.
+
 ## Update Linkar and global packs
 
 From version 0.10:
