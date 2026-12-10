@@ -29,6 +29,9 @@ unknown availability, per-component errors/staleness, and
 `complete` requires fresh successful observations. Explicit refresh errors return
 nonzero while retaining last-good metadata. This is a read interface future
 clients can consume; no SeqWatch integration is activated.
+Installed pack revisions reflect observed local Git HEAD, not an assumed Project
+lock. Missing installations remain null; an observed Project pin mismatch is
+reported separately through `pin_matches`.
 
 Interactive CLI commands print known notices on stderr after their normal output.
 Metadata refresh runs in a detached worker at most once per 24 hours; a cold-cache

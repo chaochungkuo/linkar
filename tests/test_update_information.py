@@ -110,6 +110,9 @@ def test_project_locks_and_explicit_commit_stay_pinned_without_resolution(tmp_pa
     report = info.update_info(project=str(project), packs=("github:owner/other@" + "b" * 40,), refresh_remote=True)
     assert report["ok"] and len(report["packs"]) == 2
     assert all(p["status"] == "pinned" and not p["update_available"] for p in report["packs"])
+    assert report["project"] == str(project)
+    assert report["packs"][0]["installed_revision"] is None
+    assert report["packs"][0]["pin_matches"] is None
     assert path.read_bytes() == before
     assert not (linkar_home_dir() / "assets").exists()
 
@@ -371,3 +374,14 @@ def test_missing_posix_locking_does_not_break_cached_cli(monkeypatch):
     assert cached.exit_code == 0 and json.loads(cached.output)["kind"] == "update_info"
     remote = runner.invoke(app, ["updates", "--refresh"])
     assert remote.exit_code == 1 and "POSIX" in remote.output
+
+
+def test_recorded_pin_is_not_fabricated_installed_identity(tmp_path):
+    root = tmp_path / "local"
+    observed = repository(root)
+    register(str(root), revision="a" * 40)
+    report = info.update_info(refresh_remote=True)
+    pack = report["packs"][0]
+    assert pack["installed_revision"] == observed
+    assert pack["locked_revision"] == "a" * 40 and pack["pin_matches"] is False
+    assert pack["status"] == "pinned" and pack["update_available"] is False

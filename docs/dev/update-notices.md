@@ -56,8 +56,11 @@ JSON/YAML results have `schema_version: 1` and `kind: update_info`:
   Pinned and externally maintained components can be observed without a candidate.
 
 Timestamps are Unix seconds in UTC. Pack installed identities are snapshots at
-their check times, not live process or environment attestations. A cached read can
-return `ok: true` while `complete: false`: the cache request succeeded, but discovery
+their check times, not live process or environment attestations. An installed
+revision is reported only after observing local Git HEAD; a recorded Project
+lock alone never proves installation. `locked_revision` remains separate, with
+`pin_matches` false for an observed mismatch and null for an unobserved checkout.
+A cached read can return `ok: true` while `complete: false`: the cache request succeeded, but discovery
 is incomplete/stale. Unknown availability is JSON `null`, never an invented
 up-to-date result. An explicit refresh with unavailable/invalid remote metadata
 returns `ok: false` and a nonzero exit; retain per-component error/stale fields.

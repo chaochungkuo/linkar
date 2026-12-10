@@ -137,6 +137,7 @@ def result(context: dict, cached: dict) -> dict:
                       "error": None, **entry, **prior,
                       "stale": bool(prior.get("error")) or not fresh(prior.get("checked_at"), now)})
     return {"schema_version": 1, "kind": "update_info", "ok": True,
+            "project": context["project"],
             "qualification": "not_evaluated", "project_locks": "unchanged",
             "last_attempt_at": cached.get("last_attempt_at"),
             "linkar": engine, "packs": packs,
@@ -193,13 +194,15 @@ def refresh(context: dict, *, force: bool = True) -> dict:
 
 def _pack(item: dict, deadline: float) -> None:
     root = Path(item["root"])
-    item["installed_revision"] = item.get("locked_revision") or discovery.head(root, deadline)
+    item["installed_revision"] = discovery.head(root, deadline)
     if not item["safe"]:
         raise discovery.DiscoveryError("unsafe_remote")
     ref = item["ref"]
     local = not is_remote_asset_ref(ref)
     if item.get("locked_revision"):
-        item.update(status="pinned", update_available=False)
+        item.update(status="pinned", update_available=False,
+                    pin_matches=item["installed_revision"] == item["locked_revision"]
+                    if item["installed_revision"] else None)
         return
     if local:
         try:
