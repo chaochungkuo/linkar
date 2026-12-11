@@ -99,6 +99,32 @@ Unresolved update receipts block subsequent checks and updates until their actua
 installer/cache state is reviewed and the receipt is retained in the resolved
 archive. Releasing a process lock alone does not establish a safe retry.
 
+## Automatic update notices (0.11)
+
+Interactive CLI commands show a short notice on stderr when cached metadata
+identifies a newer Linkar release or changed pack upstream. A detached worker
+refreshes metadata at most once per 24 hours; the first command with an empty
+cache starts discovery and a later command can show the result. Offline failures
+never change the original command's result. Nothing is installed automatically.
+
+```bash
+linkar updates                          # cached information; no network or writes
+linkar updates --refresh --format json  # lightweight discovery for users/agents
+linkar updates --project /path/to/project --refresh --format yaml
+```
+
+Discovery reads release metadata and uses `git ls-remote`; it never clones,
+fetches into a pack, executes bindings, or rewrites Project locks. Availability
+is **not qualification**: use the existing `linkar update --check` path before
+maintenance. Pinned packs remain pinned, and local checkouts stay externally
+maintained. Stale/failed observations remain explicitly identified in the output.
+
+Set `LINKAR_NO_UPDATE_CHECK=1` to disable automatic notices/background refresh.
+`LINKAR_OFFLINE=1` also blocks explicit discovery network requests; it does not
+make arbitrary templates offline. Notices are suppressed for pipes, structured
+JSON/YAML output, completion, MCP and server commands. The machine interface is
+unchanged. See [discovery semantics](docs/dev/update-notices.md).
+
 ## First project
 
 Then start with the shortest useful flow:

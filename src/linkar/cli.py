@@ -113,6 +113,36 @@ def app(ctx: click.Context) -> None:
         ctx.exit(0)
 
 
+@app.command("updates")
+@click.option("--refresh", "refresh_remote", is_flag=True, help="Refresh lightweight remote metadata; never install or qualify updates.")
+@click.option("--project", type=click.Path(path_type=str), help="Inspect this Project's attached packs, retaining its locks.")
+@click.option("--pack", "packs", multiple=True, help="Also inspect an explicit pack reference.")
+@click.option("--format", "output_format", type=click.Choice(["rich", "json", "yaml"]), default="rich", show_default=True)
+@handle_linkar_errors
+def updates_command(refresh_remote: bool, project: str | None, packs: tuple[str, ...], output_format: str, ui: CliUI) -> None:
+    """Inspect cached update availability, optionally refreshing remote metadata."""
+    from linkar.updates.information import update_info
+    try:
+        report = update_info(project=project, packs=packs, refresh_remote=refresh_remote)
+    except (OSError, ValueError):
+        raise ProjectValidationError("Update metadata could not be read or cached") from None
+    if output_format == "rich":
+        engine = report["linkar"]
+        rows = [("Installed Linkar", engine["installed_version"]),
+                ("Latest release", engine.get("latest_version") or "Not checked"),
+                ("Metadata", "Stale / unavailable" if engine["stale"] else "Cached / current"),
+                ("Qualification", "Not evaluated; use linkar update --check before maintenance")]
+        if engine.get("error"):
+            rows.append(("Discovery", engine["error"]))
+        for pack in report["packs"]:
+            rows.append((pack["id"], pack.get("error") or pack["status"]))
+        ui.print_summary_panel("Available updates", rows)
+    else:
+        ui.print_data(report, format=output_format)
+    if not report["ok"]:
+        raise click.exceptions.Exit(1)
+
+
 @app.command("update")
 @click.option("--all", "all_packs", is_flag=True, help="Also update every registered global pack; retain Project locks.")
 @click.option("--check", is_flag=True, help="Stage and inspect available updates without changing the installation or pack caches.")
@@ -1382,7 +1412,12 @@ def serve_command(host: str, port: int, api_tokens: tuple[str, ...]) -> None:
 
 
 def main() -> int:
-    app.main(prog_name="linkar")
+    import sys
+    from linkar.updates.notice import maybe_notice
+    try:
+        app.main(prog_name="linkar")
+    finally:
+        maybe_notice(sys.argv[1:])
     return 0
 
 

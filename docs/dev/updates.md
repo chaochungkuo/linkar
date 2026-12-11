@@ -6,6 +6,10 @@ remote server changes or automatic Project scanning is involved.
 Versions predating this command need one explicit upgrade through their original
 installer before `linkar update` is available.
 
+From 0.11, [lightweight discovery and automatic notices](update-notices.md) use
+`linkar updates [--refresh]`. They do not run this updater's Git staging or
+compatibility preflight. An available release is not a qualified deployment.
+
 ## Commands and scope
 
 ```bash
