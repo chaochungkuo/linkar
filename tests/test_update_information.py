@@ -376,6 +376,14 @@ def test_missing_posix_locking_does_not_break_cached_cli(monkeypatch):
     assert remote.exit_code == 1 and "POSIX" in remote.output
 
 
+def test_cached_reads_do_not_require_posix_open_flags(monkeypatch):
+    info.update_info(refresh_remote=True)
+    monkeypatch.delattr(info.os, "O_NONBLOCK", raising=False)
+    report = info.update_info()
+    assert report["linkar"]["latest_version"] == "9.0.0"
+    assert report["complete"] and not report["linkar"]["stale"]
+
+
 def test_recorded_pin_is_not_fabricated_installed_identity(tmp_path):
     root = tmp_path / "local"
     observed = repository(root)
