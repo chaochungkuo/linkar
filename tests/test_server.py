@@ -726,3 +726,23 @@ def test_project_mcp_and_cli_status(tmp_path, monkeypatch):
     result = CliRunner().invoke(app, ["status", "--project", report["path"], "--format", "json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == report
+
+
+def test_sensitive_usage_preview_redacts_response_and_preserves_resolve_token(tmp_path):
+    from linkar.server import preview_resolution, preview_resolution_v1_with_tokens
+
+    pack = tmp_path / "pack"
+    template = pack / "templates" / "submit"
+    template.mkdir(parents=True)
+    (template / "script.sh").write_text("#!/bin/bash\n")
+    (template / "linkar_template.yaml").write_text(
+        "id: submit\nparams:\n  token: {type: str, required: true}\nrun: {entry: script.sh}\n"
+    )
+    (pack / "linkar_usage.yaml").write_text("templates:\n  submit:\n    sensitive_params: [token]\n")
+    payload = {"template": str(template), "params": {"token": "private-token-value"}}
+    assert preview_resolution(payload)["params"]["token"] == "[REDACTED]"
+    tokens = {}
+    preview = preview_resolution_v1_with_tokens(payload, resolve_tokens=tokens, subject="test")
+    assert preview["template"]["usage"]["sensitive_params"] == ["token"]
+    assert preview["resolved_params"]["token"] == "[REDACTED]"
+    assert tokens[preview["resolve_token"]]["params"]["token"] == "private-token-value"

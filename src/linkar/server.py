@@ -39,6 +39,7 @@ from linkar.errors import (
 )
 from linkar.runtime.projects import discover_project, load_project
 from linkar.runtime.shared import normalize_binding_ref, preferred_pack_ref_for_assets, unique_assets
+from linkar.runtime.usage import load_template_usage, redact, redact_params, secret_values
 from linkar.runtime.templates import combined_configured_pack_entries
 
 StartResponse = Callable[[str, list[tuple[str, str]]], object]
@@ -187,12 +188,14 @@ def not_found(start_response: StartResponse) -> list[bytes]:
 
 def preview_resolution(payload: dict) -> dict:
     details = resolve_preview_details(payload)
+    template = details["template"]
+    sensitive = secret_values(template, details["params"])
     return {
-        "template": details["template"].id,
-        "params": details["params"],
-        "param_provenance": details["param_provenance"],
+        "template": template.id,
+        "params": redact_params(template, details["params"]),
+        "param_provenance": redact(details["param_provenance"], sensitive),
         "missing_required": details["missing_required"],
-        "warnings": details["warnings"],
+        "warnings": redact(details["warnings"], sensitive),
         "ready": not details["missing_required"],
     }
 
@@ -256,6 +259,8 @@ def preview_resolution_v1_with_tokens(
     template = details["template"]
     project_obj = details["project"]
     missing_required = details["missing_required"]
+    sensitive = secret_values(template, details["params"])
+    usage = load_template_usage(template)
 
     unresolved_params = []
     for key in missing_required:
@@ -284,6 +289,7 @@ def preview_resolution_v1_with_tokens(
 
     return {
         "template": {
+            **({"usage": usage} if usage is not None else {}),
             "id": template.id,
             "version": template.version,
             "description": template.description,
@@ -309,10 +315,10 @@ def preview_resolution_v1_with_tokens(
             if project_obj is not None
             else None
         ),
-        "resolved_params": details["params"],
-        "param_provenance": details["param_provenance"],
+        "resolved_params": redact_params(template, details["params"]),
+        "param_provenance": redact(details["param_provenance"], sensitive),
         "unresolved_params": unresolved_params,
-        "warnings": details["warnings"],
+        "warnings": redact(details["warnings"], sensitive),
         "expected_outputs": template.outputs,
         "confirmation": {
             "required": not missing_required,
