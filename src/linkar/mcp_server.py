@@ -174,3 +174,7 @@ def build_server() -> Any:
 def main() -> None:
     server = build_server()
     server.run()
+
+
+if __name__ == "__main__":
+    main()

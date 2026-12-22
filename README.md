@@ -1,14 +1,5 @@
 # linkar
 
-## Reliable local automation (0.9)
-
-Supervised clients can use `python -m linkar.machine capabilities`, followed by
-`prepare`, `execute` and `status` with `--request /absolute/request.json`.
-This additive POSIX interface emits JSON on stdout and preserves a single-launch
-fence per workspace. It does not schedule remote work. See
-[the machine execution contract](docs/dev/machine-execution.md) for frozen inputs,
-bounded logs, required outputs and interrupted-execution recovery.
-
 `linkar` stands for `LINKing All Resources`.
 
 It is a lightweight runtime for reusable computational templates, with a human-friendly CLI and a machine-readable execution model designed for reliable AI-agent use. The current implementation provides:
@@ -49,7 +40,7 @@ groups pages by task area: Start, Projects, Templates, Automation, and Reference
 client-side search box backed by a static `search.json` index, so it works on GitHub Pages without a
 server.
 
-## Project checks and automation
+## Project checks and automation (0.12)
 
 Use `linkar discover` to check for an optional directory catalog. When enabled,
 `linkar discover SOURCE --query TEXT` finds candidates through the operator's
@@ -176,7 +167,7 @@ In project mode, Linkar exposes a stable directory such as `./simple_echo` and w
 Command model:
 
 - `linkar run ...` executes a template
-- `linkar render ...` stages a bundle without executing it; current releases require an empty or absent target directory, while the planned UX will confirm and refresh the active workspace by default
+- `linkar render ...` stages a bundle without executing it; use an empty or absent target directory
 - `linkar collect RUN_REF` refreshes declared outputs after manual execution and records the run as completed; an explicit workspace path discovers its parent project automatically, and `--state failed` or `--state rendered` records another state when appropriate
 - `linkar clean` removes template-declared runtime artifacts from the current project or rendered template directory
 - `linkar pack validate REF` checks template contracts and cross-template binding references before a pack is used
@@ -221,16 +212,11 @@ Typical project lifecycle:
 8. `linkar project latest TEMPLATE_ID` when you want the newest active recorded run
 9. `linkar project prune` when duplicate-path history accumulates
 
-Planned active-workspace behavior:
-
-- `linkar render TEMPLATE` updates `<project>/<template_id>` by default
-- rerendering asks for confirmation before overwriting an existing workspace
-- `--yes` accepts that confirmation in scripts
-- `--fresh` recreates the active workspace after confirmation
-- `--new-instance` explicitly records another instance
-- explicit temporary `--outdir` renders do not silently become the canonical project entry
-
-The design note for this change is in `docs/dev/active-workspace-model.md`.
+Keep separate batches in separate directories with `--outdir PATH`. Review
+the generated files before execution. A bare project run can reuse a matching
+render-mode launcher. Supplying parameters, a binding, or `--refresh` can
+restage files. Check local edits first. See the [workspace design notes](docs/dev/active-workspace-model.md)
+for proposals that have not shipped.
 
 For a fuller walkthrough, see the website explanation
 [Project lifecycle](https://chaochungkuo.github.io/linkar/explanations/project-lifecycle/).
@@ -440,6 +426,7 @@ linkar-mcp
 
 High-value MCP tools include:
 
+- `linkar_discover`
 - `linkar_create_project`, `linkar_adopt_run`, `linkar_project_status`
 - `linkar_list_templates`
 - `linkar_describe_template`
@@ -454,6 +441,15 @@ High-value MCP tools include:
 
 `linkar_collect` accepts the same optional `state` values as the CLI and local API, defaulting to
 `completed`.
+
+## Reliable local automation (0.9)
+
+Supervised clients can use `python -m linkar.machine capabilities`, followed by
+`prepare`, `execute` and `status` with `--request /absolute/request.json`.
+This additive POSIX interface emits JSON on stdout and preserves a single-launch
+fence per workspace. It does not schedule remote work. See
+[the machine execution contract](docs/dev/machine-execution.md) for frozen inputs,
+bounded logs, required outputs and interrupted-execution recovery.
 
 ## Linkar Repo Development
 

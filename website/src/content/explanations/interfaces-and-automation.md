@@ -163,8 +163,21 @@ The MCP server exposes the same runtime to agent clients:
 linkar mcp serve
 ```
 
+For a facility project, first call `linkar_discover` without a source to see
+whether a directory catalog is configured. Select the intended processed run
+or sample-project directory, then call `linkar_create_project` with its path in
+`adopt`. Use `linkar_adopt_run` to add further runs. Check `linkar_project_status`
+before retrying a request. Directory discovery is optional.
+
+Read `usage` from `linkar_describe_template` when supplied. Check the recommended
+action, review files and external effects. Resolution can contact services
+and populate caches through pack bindings. Rendering can run preparation hooks.
+Use explicit permission for external submissions and deletions. The separate
+machine runner requires fixed inputs and rejects render hooks.
+
 Representative MCP tools:
 
+- `linkar_discover`, `linkar_create_project`, `linkar_adopt_run`, `linkar_project_status`
 - `linkar_list_templates`
 - `linkar_describe_template`
 - `linkar_resolve`
