@@ -43,7 +43,8 @@ function isGroupActive(group: { items: { href: string }[] }) {
     <div class="docs-search-results" data-search-results hidden></div>
   </div>
 
-  <nav class="docs-nav">
+  <button type="button" class="menu" aria-expanded="false" aria-controls="doc-links" hidden>Menu</button>
+  <nav class="docs-nav" id="doc-links">
     <section class="docs-nav-group">
       <a
         class:list={["docs-nav-link", currentPath === base && "is-active"]}
@@ -88,6 +89,13 @@ function isGroupActive(group: { items: { href: string }[] }) {
 
   <script is:inline>
     (() => {
+      const menu = document.querySelector(".docs-sidebar .menu");
+      menu.hidden = false;
+      menu.addEventListener("click", () => {
+        const open = menu.getAttribute("aria-expanded") !== "true";
+        menu.setAttribute("aria-expanded", String(open));
+        menu.textContent = open ? "Close" : "Menu";
+      });
       const storageKey = "linkar-theme";
       const root = document.documentElement;
       const button = document.querySelector("[data-theme-toggle]");
@@ -211,3 +219,15 @@ function isGroupActive(group: { items: { href: string }[] }) {
     })();
   </script>
 </aside>
+
+<style>
+  .menu { display: none; }
+  @media (max-width: 1024px) {
+    .docs-sidebar { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .75rem; overflow: visible; }
+    .docs-brand, .docs-search, .docs-sidebar-footer { margin: 0; }
+    .docs-search, .docs-nav { grid-column: 1/-1; }
+    .menu:not([hidden]) { display: block; grid-row: 1; grid-column: 2; background: var(--panel); font: inherit; color: var(--ink); padding: .5rem .85rem; border: 1px solid var(--line); border-radius: .4rem; }
+    .menu:not([hidden])[aria-expanded="false"] ~ :is(.docs-nav,.docs-sidebar-footer) { display: none; }
+    .docs-sidebar-footer { grid-column: 1/-1; }
+  }
+</style>
