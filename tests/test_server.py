@@ -656,3 +656,73 @@ def test_server_collect_endpoint_updates_outputs_after_manual_run() -> None:
     )
     assert status == "200 OK"
     assert payload["data"]["outputs"]["greeting_file"] == str((outdir / "results" / "greeting.txt").resolve())
+
+
+def test_project_api_batch_permissions_and_status(tmp_path, monkeypatch):
+    monkeypatch.setenv("LINKAR_HOME", str(tmp_path / "home"))
+    app = make_app(api_tokens={"reader": {"read"}, "writer": {"execute"}})
+    project = tmp_path / "study"
+    source = tmp_path / "processed"
+    meta = source / ".linkar/meta.json"
+    meta.parent.mkdir(parents=True)
+    metadata = {"template": "demo", "instance_id": "demo_001", "params": {"private": "omit"},
+                "outputs": {}, "state": "completed", "workspace": "."}
+    meta.write_text(json.dumps(metadata))
+
+    def post(path, body, token="writer"):
+        return call_app(app, method="POST", path=path, body=json.dumps(body).encode(),
+                        headers={"HTTP_AUTHORIZATION": "Bearer " + token})
+
+    create = {"parent": str(tmp_path), "name": "study", "adopt": [str(source)]}
+    assert post("/v1/projects", create, "reader")[0].startswith("403")
+    for bad in [{"name": "../study"}, {"adopt": "oops"}, {"adopt": [str(source), "missing"]},
+                {"name": "."}, {"unexpected": True}]:
+        assert post("/v1/projects", {**create, **bad})[0].startswith("400")
+        assert not project.exists()
+    status, _, response = post("/v1/projects", create)
+    assert status.startswith("200") and response["data"]["count"] == 1
+    assert "private" not in json.dumps(response)
+    assert meta.read_text() == json.dumps(metadata)
+    assert post("/v1/projects", create)[0].startswith("400")
+    adopt = {"project": str(project), "adopt": [str(meta)]}
+    before = (project / "project.yaml").read_bytes()
+    assert post("/v1/projects/current:adopt", adopt)[0].startswith("400")
+    assert before == (project / "project.yaml").read_bytes()
+    second = tmp_path / "another/.linkar/meta.json"
+    second.parent.mkdir(parents=True)
+    second.write_text(json.dumps({**metadata, "instance_id": "demo_002"}))
+    adopt["adopt"] = [str(second)]
+    assert post("/v1/projects/current:adopt", adopt, "reader")[0].startswith("403")
+    result = post("/v1/projects/current:adopt", adopt)[2]["data"]
+    assert result["count"] == 2 and result["items"][1]["metadata_exists"]
+    second.unlink()
+    status, _, response = call_app(app, method="GET", path="/v1/projects/current/status",
+                                   query=f"project={project}", headers={"HTTP_AUTHORIZATION": "Bearer reader"})
+    assert status.startswith("200")
+    assert not response["data"]["items"][1]["metadata_exists"]
+    assert response["data"]["items"][1]["state"] == "completed"
+
+
+def test_project_mcp_and_cli_status(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+    from linkar import mcp_server
+    from linkar.cli import app
+
+    monkeypatch.setenv("LINKAR_HOME", str(tmp_path / "home"))
+    tools = {}
+
+    class Registry:
+        def tool(self, **kwargs):
+            def register(fn):
+                tools[fn.__name__] = fn
+                return fn
+            return register
+
+    monkeypatch.setattr(mcp_server, "_require_mcp", lambda: lambda name: Registry())
+    mcp_server.build_server()
+    report = tools["linkar_create_project"](str(tmp_path), "study")
+    assert tools["linkar_project_status"](report["path"]) == report
+    assert "linkar_adopt_run" in tools
+    result = CliRunner().invoke(app, ["status", "--project", report["path"], "--format", "json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == report

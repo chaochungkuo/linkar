@@ -113,6 +113,25 @@ def app(ctx: click.Context) -> None:
         ctx.exit(0)
 
 
+@app.command("status")
+@click.option("--project", type=click.Path(), help="Project directory or project.yaml.")
+@click.option("--format", "output_format", type=click.Choice(["rich", "json", "yaml"]), default="rich")
+@handle_linkar_errors
+def status_command(project: str | None, output_format: str, ui: CliUI) -> None:
+    """Show recorded states and check project workspace and metadata paths."""
+    from linkar.runtime.project_operations import project_status
+    report = project_status(project)
+    if output_format != "rich":
+        ui.print_data(report, format=output_format)
+        return
+    rows = []
+    for item in report["items"]:
+        missing = [k for k in ("workspace", "metadata") if not item[k + "_exists"]]
+        suffix = " (missing " + ", ".join(missing) + ")" if missing else ""
+        rows.append((item["instance_id"], item["state"] + suffix))
+    ui.print_summary_panel(report["id"], rows or [("Runs", "None recorded")])
+
+
 @app.command("updates")
 @click.option("--refresh", "refresh_remote", is_flag=True, help="Refresh lightweight remote metadata; never install or qualify updates.")
 @click.option("--project", type=click.Path(path_type=str), help="Inspect this Project's attached packs, retaining its locks.")

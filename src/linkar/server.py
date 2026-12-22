@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, unquote
 from wsgiref.simple_server import make_server
 
 from linkar import __version__
+from linkar.runtime.project_operations import change_project, project_status
 from linkar.assets import resolve_asset_refs
 from linkar.core import (
     collect_run_outputs,
@@ -458,6 +459,9 @@ def v1_routes_document() -> list[dict[str, object]]:
         {"path": "/v1/health", "method": "GET", "kind": "health", "role": "none", "description": "Lightweight health check."},
         {"path": "/v1/schema", "method": "GET", "kind": "schema", "role": "read", "description": "Canonical route and capability document for agents."},
         {"path": "/v1/docs", "method": "GET", "kind": "docs", "role": "read", "description": "Live HTML documentation for the running local API server."},
+        {"path": "/v1/projects", "method": "POST", "kind": "project_status", "role": "execute", "description": "Create a project with parent, name and optional adopt paths.", "required": ["parent", "name"], "optional": ["adopt"]},
+        {"path": "/v1/projects/current:adopt", "method": "POST", "kind": "project_status", "role": "execute", "description": "Import a batch of run paths into project.", "required": ["project", "adopt"]},
+        {"path": "/v1/projects/current/status", "method": "GET", "kind": "project_status", "role": "read", "description": "Recorded states and current workspace and metadata availability."},
         {"path": "/v1/projects/current", "method": "GET", "kind": "project", "role": "read", "description": "Summary of the current or selected Linkar project."},
         {"path": "/v1/projects/current/runs", "method": "GET", "kind": "run_collection", "role": "read", "description": "Recorded runs for the current or selected project."},
         {"path": "/v1/projects/current/runs/latest", "method": "GET", "kind": "run_summary", "role": "read", "description": "Newest matching recorded run for a project-scoped run_ref query."},
@@ -689,6 +693,13 @@ def make_app(*, api_tokens: dict[str, set[str]] | None = None) -> WSGIApp:
                     "200 OK",
                     v1_docs_html(identity, auth_enabled=bool(configured_tokens)),
                 )
+
+            if method == "GET" and raw_path == "/v1/projects/current/status":
+                return success_response(start_response, project_status(query_value(query, "project")))
+
+            if method == "POST" and raw_path in {"/v1/projects", "/v1/projects/current:adopt"}:
+                result = change_project(load_json_body(environ), create=raw_path == "/v1/projects")
+                return success_response(start_response, result)
 
             if method == "GET" and path == "/templates":
                 templates = list_templates(

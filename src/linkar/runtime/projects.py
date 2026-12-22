@@ -68,6 +68,7 @@ def init_project(
     project_id: str | None = None,
     *,
     author: dict[str, str] | None = None,
+    initial_entries: list[dict[str, Any]] | None = None,
 ) -> Path:
     root = Path(path).resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -82,7 +83,7 @@ def init_project(
         },
         "active_pack": None,
         "packs": [],
-        "templates": [],
+        "templates": initial_entries or [],
     }
     if author:
         data["author"] = author

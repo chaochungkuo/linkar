@@ -303,3 +303,11 @@ linkar config author clear</code></pre>
 
 Use `linkar templates` before `run` or `render` when you want to verify which pack and template id
 will be visible from the current project context.
+
+## Check recorded project state
+
+Run `linkar status` inside a project or pass `--project PATH`. Use
+`--format json` or `--format yaml` to get each instance's recorded state,
+path, adoption flag and separate workspace and metadata availability checks.
+A manual execution becomes visible after collection. This command does not
+poll running jobs or change project files.

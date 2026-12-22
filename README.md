@@ -49,6 +49,15 @@ groups pages by task area: Start, Projects, Templates, Automation, and Reference
 client-side search box backed by a static `search.json` index, so it works on GitHub Pages without a
 server.
 
+## Project checks and automation
+
+Run `linkar status` in a project to see recorded states and missing paths. Use
+`linkar status --format json` for scripts. The report excludes parameters and logs.
+For automation, `POST /v1/projects` creates a named project under a parent directory.
+Supply an optional `adopt` list of processed run paths. Add more paths with
+`POST /v1/projects/current:adopt` and inspect `GET /v1/projects/current/status`.
+See [project automation](docs/dev/project-automation.md) for request examples and import behavior.
+
 ## Quickstart
 
 Install Linkar as a CLI tool first.
@@ -426,6 +435,7 @@ linkar-mcp
 
 High-value MCP tools include:
 
+- `linkar_create_project`, `linkar_adopt_run`, `linkar_project_status`
 - `linkar_list_templates`
 - `linkar_describe_template`
 - `linkar_resolve`
