@@ -9,6 +9,8 @@ from linkar.errors import LinkarError, TemplateValidationError
 from linkar.runtime.models import TemplateSpec
 from linkar.runtime.shared import find_pack_spec_path, find_template_spec_path, load_yaml
 from linkar.runtime.templates import load_template
+from linkar.runtime.compatibility import compatibility_errors
+from linkar import __version__
 
 
 def _issue(code: str, path: str, message: str) -> dict[str, str]:
@@ -107,7 +109,7 @@ def _validate_rule(
     return [_issue("invalid_rule", rule_path, f"Unsupported binding source: {legacy_source!r}")]
 
 
-def validate_pack(ref: str | Path) -> dict[str, Any]:
+def validate_pack(ref: str | Path, *, linkar_version: str | None = None) -> dict[str, Any]:
     asset = resolve_asset_ref(str(ref))
     pack_root = asset.root
     spec_path = find_pack_spec_path(pack_root)
@@ -140,6 +142,8 @@ def validate_pack(ref: str | Path) -> dict[str, Any]:
             templates[template.id] = template
 
     pack_data = load_yaml(spec_path)
+    issues.extend(_issue("incompatible_pack", "compatibility", message)
+                  for message in compatibility_errors(pack_data, linkar_version or __version__))
     bindings = pack_data.get("templates") or {}
     if not isinstance(bindings, dict):
         issues.append(_issue("invalid_bindings", "templates", "Pack templates field must be a mapping"))

@@ -4,6 +4,90 @@ description: Commands, subcommands, common examples, and structured output suppo
 order: 11
 ---
 
+## Discover available updates and terminal notices
+
+From 0.11:
+
+```bash
+linkar updates
+linkar updates --refresh --format json
+linkar updates --project /path/to/project --refresh --format yaml
+linkar updates --pack github:owner/pack --refresh
+```
+
+`updates` reads cached observations; `--refresh` reads stable GitHub release
+metadata and pack remote revisions. No clone, fetch, installation, binding
+execution or Project lock change occurs. Global registrations and the selected
+current-directory/explicit Project are included. Local checkout discovery follows
+its configured upstream; it never maintains those files. Pinned references stay
+pinned. Different pack commits mean `upstream_changed`, not qualified compatibility
+or proven fast-forward ancestry.
+
+JSON/YAML expose version/revision identities, Unix UTC check timestamps, null
+unknown availability, per-component errors/staleness, and
+`qualification: not_evaluated`. Cached reads never create state or contact remotes.
+`complete` requires fresh successful observations. Explicit refresh errors return
+nonzero while retaining last-good metadata. This is a read interface future
+clients can consume; no SeqWatch integration is activated.
+Installed pack revisions reflect observed local Git HEAD, not an assumed Project
+lock. Missing installations remain null; an observed Project pin mismatch is
+reported separately through `pin_matches`.
+
+Interactive CLI commands print known notices on stderr after their normal output.
+Metadata refresh runs in a detached worker at most once per 24 hours; a cold-cache
+invocation starts discovery for later commands. Stale notices are labeled cached.
+Pipes, JSON/YAML output, completion, MCP and server commands suppress notices and
+background work. The machine interface remains unchanged.
+
+Use `LINKAR_NO_UPDATE_CHECK=1` to disable automatic notices/refresh, or
+`LINKAR_OFFLINE=1` to also disallow explicit discovery network requests. This does
+not make arbitrary templates offline. Discovery uses bounded probes and a worker
+watchdog; network/cache failures cannot change the original command's result.
+Nothing is automatically installed. Use `linkar update --check` for full
+qualification before maintenance.
+Remote refresh/background notices require POSIX locking; cached reads and
+ordinary CLI help remain available without that worker platform.
+
+## Update Linkar and global packs
+
+From version 0.10:
+
+```bash
+linkar update --check
+linkar update
+linkar update --all --check
+linkar update --all
+```
+
+`update` targets this supported current-user pipx/uv installation. `--all` also
+updates registered global pack caches; existing Project revision locks are retained.
+Local checkouts, explicit tag/commit pack references and custom/unknown installation
+environments are not silently replaced. Editable and Pixi installs use their own
+maintenance workflow. `--check` inspects temporary clones without changing live
+installations or pack caches. Add `--format json` or `--format yaml` for structured
+component outcomes and private receipt paths.
+Version 0.10.1 recognizes pipx's exact manager-generated
+`["--force-reinstall"]` receipt after `install --force`. Subsequent updates remain
+supported, while other custom pip options or malformed receipts still block
+automatic maintenance.
+
+Unresolved `applying`/`needs_attention` receipts, or invalid receipt files, block
+subsequent checks and applies before network qualification. Review the real
+installer and cache state, stop any surviving installer processes, and retain the
+resolved receipt in a private `update-receipts-resolved/` archive before planning
+another update. No interrupted operation is automatically replayed. The updater
+also rechecks configuration and existing cache identity before mutation; changes
+after self-installation stop remaining pack updates without claiming rollback.
+
+Targets use stable releases, or a successful-CI main SHA when no release exists.
+Preflight validates pack structure and optional `compatibility.linkar` version
+requirements. Legacy packs without declarations are marked `not_declared`.
+Running jobs launched through version 0.10 coordinate with updates using the same
+`LINKAR_HOME`; older jobs/direct shell scripts require explicit maintenance.
+Partial failures report which components changed instead of claiming rollback.
+
+Use `linkar pack update ID` to deliberately change a Project's locked pack revision.
+
 Use this page when you know the command family you need. Use the guides when you want a worked
 path from a fresh project to a completed run.
 

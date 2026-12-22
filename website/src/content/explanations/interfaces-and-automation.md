@@ -10,6 +10,31 @@ Linkar has three interface layers:
 - local HTTP API
 - stdio MCP server
 
+Linkar 0.9 also provides a local POSIX machine execution interface for supervised
+automation. It uses the same template model with stronger launch/state contracts:
+
+```bash
+python -m linkar.machine capabilities
+python -m linkar.machine prepare --request /absolute/request.json
+python -m linkar.machine execute --request /absolute/request.json
+python -m linkar.machine status --request /absolute/request.json
+```
+
+The versioned request supplies an execution ID, explicit local pack and template,
+workspace, parameters and frozen input checksums. Preparation snapshots the
+template and `functions/` helpers without global bindings or network resolution.
+Machine stdout is JSON; bounded subprocess logs, atomic snapshots and lifecycle
+events live in `.linkar/machine/`. Required outputs use `required: true` and
+optional glob `min_count`, relative to `results/`.
+
+An identical terminal execution returns its recorded result without rerunning.
+An interrupted launch is fenced for supervisor reconciliation; a `running` snapshot
+does not prove a live process. The caller owns authorization, resources, process
+supervision and recovery. No remote scheduler or HTTP job service is introduced.
+Ordinary `collect` cannot mark a machine execution completed; cleanup uses frozen
+rules only after validated success. See the repository's
+`docs/dev/machine-execution.md` for the complete wire and recovery contract.
+
 They are meant to expose the same runtime model, not three different products.
 
 ## CLI semantics

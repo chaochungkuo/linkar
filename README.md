@@ -1,5 +1,14 @@
 # linkar
 
+## Reliable local automation (0.9)
+
+Supervised clients can use `python -m linkar.machine capabilities`, followed by
+`prepare`, `execute` and `status` with `--request /absolute/request.json`.
+This additive POSIX interface emits JSON on stdout and preserves a single-launch
+fence per workspace. It does not schedule remote work. See
+[the machine execution contract](docs/dev/machine-execution.md) for frozen inputs,
+bounded logs, required outputs and interrupted-execution recovery.
+
 `linkar` stands for `LINKing All Resources`.
 
 It is a lightweight runtime for reusable computational templates, with a human-friendly CLI and a machine-readable execution model designed for reliable AI-agent use. The current implementation provides:
@@ -55,6 +64,68 @@ Alternative for `uv` users:
 ```bash
 uv tool install git+https://github.com/chaochungkuo/linkar.git
 ```
+
+## Updating Linkar and global packs (0.10)
+
+```bash
+linkar update --check          # inspect Linkar updates
+linkar update                  # update this supported pipx/uv installation
+linkar update --all --check    # also inspect every registered global pack
+linkar update --all            # update Linkar and global pack caches
+```
+
+The updater selects the latest stable GitHub release, or a successful-CI `main`
+commit when no release exists. It preflights every selected target, preserves
+installation extras, skips local and explicitly pinned packs, and never rewrites
+Project locks. Editable/Pixi/plain-pip installs and custom manager environments
+require their original maintenance workflow. `--check` changes no installation,
+cache or configuration; disposable Git staging still needs network access.
+
+Updating a Project's recorded pack revision remains an explicit operation:
+
+```bash
+linkar pack update izkf_pack
+```
+
+New Linkar executions and updates sharing `LINKAR_HOME` coordinate through a
+maintenance lock. Older installations and directly launched `run.sh` scripts do
+not participate; stop/drain those explicitly before upgrading. Failed updates
+report each component and retain a private receipt, without claiming rollback of
+external installer operations. See [update behavior](docs/dev/updates.md).
+Version 0.10.1 recognizes pipx's automatically recorded `--force-reinstall` flag,
+so a successful forced installation remains eligible for subsequent updates;
+genuine custom pip options still require manual maintenance.
+Unresolved update receipts block subsequent checks and updates until their actual
+installer/cache state is reviewed and the receipt is retained in the resolved
+archive. Releasing a process lock alone does not establish a safe retry.
+
+## Automatic update notices (0.11)
+
+Interactive CLI commands show a short notice on stderr when cached metadata
+identifies a newer Linkar release or changed pack upstream. A detached worker
+refreshes metadata at most once per 24 hours; the first command with an empty
+cache starts discovery and a later command can show the result. Offline failures
+never change the original command's result. Nothing is installed automatically.
+
+```bash
+linkar updates                          # cached information; no network or writes
+linkar updates --refresh --format json  # lightweight discovery for users/agents
+linkar updates --project /path/to/project --refresh --format yaml
+```
+
+Discovery reads release metadata and uses `git ls-remote`; it never clones,
+fetches into a pack, executes bindings, or rewrites Project locks. Availability
+is **not qualification**: use the existing `linkar update --check` path before
+maintenance. Pinned packs remain pinned, and local checkouts stay externally
+maintained. Stale/failed observations remain explicitly identified in the output.
+
+Set `LINKAR_NO_UPDATE_CHECK=1` to disable automatic notices/background refresh.
+`LINKAR_OFFLINE=1` also blocks explicit discovery network requests; it does not
+make arbitrary templates offline. Notices are suppressed for pipes, structured
+JSON/YAML output, completion, MCP and server commands. The machine interface is
+unchanged. See [discovery semantics](docs/dev/update-notices.md).
+
+## First project
 
 Then start with the shortest useful flow:
 

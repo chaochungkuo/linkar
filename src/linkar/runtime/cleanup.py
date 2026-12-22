@@ -135,7 +135,15 @@ def cleanup_target_from_meta(meta_path: Path, *, project: Project | None = None)
         raise ProjectValidationError(f"Run metadata template field is missing in {meta_path}")
     rules = None
     rules_source = "none"
-    latest = cleanup_rules_from_latest_configured_template(metadata, project=project, source=meta_path)
+    if metadata.get("machine_execution"):
+        machine_state = meta_path.parent / "machine" / "state.json"
+        state = json.loads(machine_state.read_text(encoding="utf-8"))
+        if state.get("state") != "succeeded":
+            raise ProjectValidationError("Machine cleanup requires validated execution success")
+        if any(rule.get("path", rule.get("glob", "")).startswith(".linkar") for rule in metadata.get("cleanup", [])):
+            raise ProjectValidationError("Machine cleanup cannot remove execution evidence")
+        rules, rules_source = metadata.get("cleanup", []), "frozen machine metadata"
+    latest = None if metadata.get("machine_execution") else cleanup_rules_from_latest_configured_template(metadata, project=project, source=meta_path)
     if latest is not None:
         rules, rules_source = latest
     if rules is None:
@@ -267,6 +275,8 @@ def planned_cleanup_items(targets: list[CleanupTarget]) -> list[dict[str, Any]]:
         for rule in target.rules:
             for path in matched_cleanup_paths(target.root, rule):
                 resolved = path.resolve()
+                if target.rules_source == "frozen machine metadata" and resolved.is_relative_to(target.root / ".linkar"):
+                    raise ProjectValidationError("Machine cleanup cannot remove execution evidence")
                 if resolved in seen:
                     continue
                 seen.add(resolved)

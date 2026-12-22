@@ -5,6 +5,19 @@ order: 3
 status: ready
 ---
 
+## Update the CLI and user-global defaults together
+
+```bash
+linkar update --all --check
+linkar update --all
+```
+
+This version 0.10 shortcut stages and validates updates for Linkar and all registered
+global packs. It retains existing Project locks. Local-path packs remain under
+your own Git workflow, and pinned tags/commits stay pinned. Self-update uses a
+verified current-user pipx/uv installation; editable, Pixi and customized environments
+need their original maintenance commands. A failed component is reported explicitly.
+
 Git-backed packs are the normal way to share Linkar templates beyond one machine. A template author
 can develop a pack locally, push it to GitHub, and users can install or update that pack directly
 from the Git ref.

@@ -5,6 +5,15 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "compatibility": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "linkar": {"type": "string", "minLength": 1},
+        "machine_protocol": {"const": "linkar-machine/1"}
+      }
+    },
     "templates": {
       "type": "object",
       "additionalProperties": {
