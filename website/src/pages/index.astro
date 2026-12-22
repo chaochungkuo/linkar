@@ -3,118 +3,161 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import DocsSidebar from "../components/DocsSidebar.astro";
 
 const base = import.meta.env.BASE_URL;
-const pathname = Astro.url.pathname;
-const toc = [
-  { href: "#overview", label: "Overview" },
-  { href: "#installation", label: "Installation" },
-  { href: "#public-interfaces", label: "Public interfaces" },
-  { href: "#documentation", label: "Documentation" },
-  { href: "#project-model", label: "Project model" },
+const steps = [
+  {
+    label: "Run",
+    command: 'linkar run produce_message --message "Batch 42 ready"',
+    file: "produce_message/results/message.txt",
+    content: "Batch 42 ready",
+    note: "The first script writes a message. Linkar records which directory contains the result.",
+  },
+  {
+    label: "Render",
+    command: "linkar render consume_message --binding default",
+    file: "consume_message/run.sh · excerpt",
+    content: 'export RESULTS_DIR=/work/demo/.linkar/runs/produce_message_001/results\nexec "./script.sh"',
+    note: "The pack supplies the input path. Open the generated launcher and check it before you run anything.",
+  },
+  {
+    label: "Execute",
+    command: "(cd consume_message && bash run.sh)",
+    file: "consume_message/results/consumed.txt",
+    content: "consumed: Batch 42 ready",
+    note: "Bash runs the reviewed script. It reads the first file and writes a new one in its own folder.",
+  },
+  {
+    label: "Trace",
+    command: "linkar collect ./consume_message\nlinkar inspect run consume_message --format json",
+    file: "param_provenance.results_dir · excerpt",
+    content: '{ "source": "binding", "template": "produce_message", "output": "results_dir" }',
+    note: "After checking the result, record the manual run. The metadata tells your colleague where the input came from.",
+  },
+];
+const routes = [
+  ["Wrap an existing script", "Declare inputs and outputs, then test the template locally.", "tutorials/authoring-script-sh/"],
+  ["Share a pack with your team", "Distribute templates through Git and control updates.", "tutorials/managing-git-backed-packs/"],
+  ["Pick up an existing analysis", "Adopt earlier runs and inspect their results.", "explanations/project-lifecycle/"],
+  ["Connect an AI agent", "Use structured responses through MCP or the local HTTP API.", "tutorials/using-linkar-from-agents/"],
 ];
 ---
-
-<BaseLayout
-  title="Linkar documentation"
-  description="Documentation for Linkar, a lightweight runtime for reusable analysis templates, Git-backed packs, project metadata, and automation interfaces."
->
+<BaseLayout title="Linkar · Reusable scripts, editable runs" description="Follow a result between two scripts, inspect the generated launcher and trace its input with Linkar.">
   <div class="docs-page-shell">
-    <DocsSidebar currentPath={pathname} />
-    <main class="docs-shell docs-shell-with-toc">
-      <article class="docs-content prose docs-home-content">
-        <p class="docs-badges" aria-label="Project links">
-          <a href="https://github.com/chaochungkuo/linkar" target="_blank" rel="noopener noreferrer">GitHub</a>
-          <a href="https://github.com/chaochungkuo/linkar/issues" target="_blank" rel="noopener noreferrer">Issues</a>
-          <a href={`${base}docs/`}>Docs</a>
-        </p>
-
-        <h1 id="overview">Linkar documentation</h1>
-        <p class="lede article-lede">
-          Linkar is a lightweight runtime for reusable computational templates. It helps teams
-          publish scripts, CLI tools, notebooks, and analysis steps as Git-backed packs with
-          traceable local runs for humans, scripts, and agents.
-        </p>
-
-        <p>
-          The core idea is deliberately small: packs distribute reusable templates and bindings,
-          projects record local work, and every run leaves readable artifacts on disk. Linkar does
-          not try to become a workflow engine. It provides the contract around shared analysis
-          building blocks.
-        </p>
-
-        <h2 id="installation">Installation</h2>
-        <p>
-          Install Linkar into the environment where you want to manage packs and project runs.
-        </p>
-        <pre><code>pipx install git+https://github.com/chaochungkuo/linkar.git</code></pre>
-
-        <p>
-          After installation, add a pack and initialize a project:
-        </p>
-        <pre><code>linkar config pack add github:IZKF-Genomics/izkf_pack --id izkf_pack
-linkar project init --name study
-cd study</code></pre>
-
-        <h2 id="public-interfaces">Public interfaces</h2>
-        <p>
-          Linkar exposes the same runtime semantics through three stable user-facing interfaces.
-        </p>
-
-        <div class="docs-reference-cards">
-          <a href={`${base}explanations/interfaces-and-automation/`}>
-            <strong>CLI</strong>
-            <span>Run, render, collect, inspect, clean, and manage projects from the terminal.</span>
-          </a>
-          <a href={`${base}explanations/local-api-reference/`}>
-            <strong>Local API</strong>
-            <span>Resolve templates and read run metadata through local HTTP endpoints.</span>
-          </a>
-          <a href={`${base}tutorials/using-linkar-from-agents/`}>
-            <strong>MCP</strong>
-            <span>Expose Linkar operations to agent clients without shell scraping.</span>
-          </a>
+    <DocsSidebar currentPath={Astro.url.pathname} />
+    <main class="start">
+      <h1 id="overview">Share a script.<br />Keep each run editable.</h1>
+      <p class="intro">Linkar turns your team’s scripts into working directories. It fills in file paths, writes a launcher you can review and records which inputs produced each result.</p>
+      <div class="actions">
+        <a class="primary" href={base+"tutorials/getting-started/"}>Try the example <span aria-hidden="true">→</span></a>
+        <a href={base+"explanations/cli-reference/"}>CLI reference</a>
+      </div>
+      <section id="project-model" aria-labelledby="example">
+        <h2 id="example">One file, two scripts</h2>
+        <p>Follow a message through a sample project. Choose a step to see what changes on disk.</p>
+        <div class="walk">
+          <div class="choices" aria-label="Example steps" role="group" hidden>
+            {steps.map(({label}, i) => <button type="button" aria-pressed={i===0} aria-controls="transcript">{label}</button>)}
+          </div>
+          <div id="transcript" aria-live="polite">
+            {steps.map(({command, file, content, note}) => (
+              <div class="step">
+                <div class="screen">
+                  <div class="location">/work/demo</div>
+                  <pre>{command.split("\n").map(line => <span class="line"><b aria-hidden="true">$ </b>{line}</span>)}</pre>
+                  <div class="location output">{file}</div>
+                  <pre class="value">{content}</pre>
+                </div>
+                <p>{note}</p>
+              </div>
+            ))}
+          </div>
         </div>
-
-        <h2 id="documentation">Documentation</h2>
-        <p>
-          Start with the guides if you are learning by doing. Use the conceptual pages when you
-          need the runtime model, project ledger, cleanup contract, or automation boundary.
-        </p>
-
-        <div class="docs-reference-cards">
-          <a href={`${base}tutorials/getting-started/`}>
-            <strong>Installation and first run</strong>
-            <span>Create a project, run a template, and inspect outputs.</span>
-          </a>
-          <a href={`${base}explanations/template-runtime-contract/`}>
-            <strong>Template contract</strong>
-            <span>Understand params, outputs, cleanup rules, tools, and run modes.</span>
-          </a>
-          <a href={`${base}examples/`}>
-            <strong>Examples</strong>
-            <span>Choose a bundled example pack based on the pattern you want to inspect.</span>
-          </a>
-        </div>
-
-        <h2 id="project-model">Project model</h2>
-        <p>
-          A Linkar project is a local directory with a project ledger, stable visible run paths,
-          and optional immutable run history. This keeps analysis handoffs readable while still
-          retaining enough metadata for provenance.
-        </p>
-        <pre><code>linkar render demultiplex --outdir ./demultiplex
-bash ./demultiplex/run.sh
-linkar collect ./demultiplex
-linkar clean .</code></pre>
-      </article>
-
-      <aside class="docs-toc" aria-label="On this page">
-        <p class="toc-title">Contents</p>
-        <nav class="toc-nav">
-          {toc.map((item) => (
-            <a class="toc-link" href={item.href}>{item.label}</a>
+        <a class="source" href="https://github.com/chaochungkuo/linkar/tree/main/examples/packs/chaining">View both scripts and the binding on GitHub ↗</a>
+      </section>
+      <section id="installation">
+        <h2>Run it locally</h2>
+        <p>Install with pipx, then follow the <a href={base+"tutorials/getting-started/"}>quickstart</a> to get the example pack. The demo uses Git, Bash and Python 3.9+.</p>
+        <div class="install"><code>pipx install git+https://github.com/chaochungkuo/linkar.git</code><button type="button" hidden>Copy</button></div>
+      </section>
+      <section id="documentation">
+        <h2>What do you want to do next?</h2>
+        <nav aria-label="Next steps">
+          {routes.map(([task, detail, href]) => (
+            <a class="route" href={base+href}><strong>{task}</strong><span>{detail}</span><b aria-hidden="true">→</b></a>
           ))}
         </nav>
-      </aside>
+      </section>
+      <footer id="public-interfaces">
+        <a href={base+"examples/"}>Example packs</a>
+        <a href={base+"explanations/local-api-reference/"}>HTTP API</a>
+        <a href={base+"docs/"}>All documentation</a>
+      </footer>
     </main>
   </div>
 </BaseLayout>
+
+<script>
+  const choices = document.querySelector<HTMLElement>(".choices")!;
+  const buttons = choices.querySelectorAll("button");
+  const steps = document.querySelectorAll<HTMLElement>(".step");
+  function show(index: number) {
+    steps.forEach((step, i) => { step.hidden = i !== index; });
+    buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
+  }
+  buttons.forEach((button, i) => button.addEventListener("click", () => show(i)));
+  show(0);
+  choices.hidden = false;
+  const copy = document.querySelector<HTMLButtonElement>(".install button")!;
+  if (navigator.clipboard) {
+    copy.hidden = false;
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(document.querySelector(".install code")!.textContent!);
+        copy.textContent = "Copied";
+      } catch {
+        copy.textContent = "Select text";
+      }
+      window.setTimeout(() => { copy.textContent = "Copy"; }, 2000);
+    });
+  }
+</script>
+
+<style>
+  .start { width: 100%; max-width: 990px; margin: 0 auto; padding: clamp(2rem,5vw,5rem) clamp(1.15rem,5vw,5rem); min-width: 0; }
+  h1 { font-size: clamp(2.2rem,4.7vw,4.1rem); line-height: 1.04; letter-spacing: -.05em; margin: 0; max-width: none; }
+  p { color: var(--muted); line-height: 1.6; margin: .55rem 0 1.2rem; }
+  .intro { font-size: clamp(1.08rem,1.5vw,1.26rem); max-width: 59ch; margin: 1.2rem 0 1.5rem; }
+  a { color: var(--accent-strong); text-underline-offset: .2em; font-weight: 600; }
+  .actions, footer { display: flex; flex-wrap: wrap; align-items: center; gap: 1.45rem; }
+  .primary { display: inline-flex; gap: 1rem; text-decoration: none; color: var(--bg); background: var(--accent-strong); border-radius: .45rem; padding: .8rem 1.15rem; }
+  .primary:hover { background: var(--ink); }
+  section { margin-top: 3rem; }
+  h2 { font-size: clamp(1.45rem,2.4vw,1.9rem); letter-spacing: -.03em; margin: 0; }
+  .walk { border: 1px solid var(--line); border-radius: .75rem; overflow: hidden; background: var(--panel-soft); }
+  .choices:not([hidden]) { display: grid; grid-template-columns: repeat(4,1fr); }
+  button { font: inherit; color: var(--muted-strong); cursor: pointer; background: transparent; border: 0; font-weight: 600; }
+  .choices button { padding: .9rem .25rem; border-bottom: 3px solid transparent; font-size: clamp(.85rem,1.3vw,1rem); }
+  button:hover, button[aria-pressed="true"] { color: var(--accent-strong); background: var(--panel); }
+  button[aria-pressed="true"] { border-color: var(--accent); }
+  button:focus-visible { outline-offset: -4px; }
+  .screen { background: #10232c; padding: 1.35rem clamp(.85rem,2.3vw,1.6rem); font: .9rem/1.6 var(--mono); color: #f1f8fa; overflow-wrap: anywhere; }
+  .location { color: #abc2cd; font-size: .79rem; }
+  .output { border-top: 1px solid #33505a; padding-top: .9rem; margin-top: 1rem; }
+  .screen pre { margin: .35rem 0 0; white-space: pre-wrap; color: inherit; background: transparent; padding: 0; border: 0; }
+  .screen .value, .line b { color: #83e6ce; }
+  .line { display: block; }
+  .step p { margin: 0; padding: 1rem 1.4rem; color: var(--muted-strong); }
+  .source { display: inline-block; margin-top: 1rem; font-size: .92rem; }
+  .install { display: flex; gap: .75rem; align-items: center; padding: .85rem 1rem; background: var(--panel-soft); border-radius: .45rem; }
+  .install code { background: transparent; border: 0; padding: 0; overflow-wrap: anywhere; }
+  .install button { margin-left: auto; color: var(--accent-strong); }
+  .route { display: grid; grid-template-columns: 2fr 3fr auto; align-items: baseline; gap: 1rem; padding: 1rem 0; border-bottom: 1px solid var(--line); text-decoration: none; }
+  .route span { color: var(--muted); line-height: 1.5; font-weight: 400; }
+  .route:hover strong { text-decoration: underline; }
+  footer { margin-top: 2.5rem; }
+  @media(max-width: 660px) {
+    .route { grid-template-columns: 1fr auto; gap: .3rem; }
+    .route span { grid-row: 2; }
+    .screen { font-size: .82rem; }
+    .actions { gap: 1rem; }
+  }
+</style>

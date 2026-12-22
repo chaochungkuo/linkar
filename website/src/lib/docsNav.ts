@@ -18,12 +18,12 @@ export const docsNav: DocsNavGroup[] = [
       {
         title: "Why Linkar",
         href: "explanations/why-linkar/",
-        description: "The problem Linkar solves and the constraints it optimizes for.",
+        description: "See how a team shares scripts, reviews settings and traces a result.",
       },
       {
         title: "Quickstart",
         href: "tutorials/getting-started/",
-        description: "Install Linkar, initialize a project, run a template, and inspect outputs.",
+        description: "Pass a file between two scripts and repeat the handoff with another input.",
       },
       {
         title: "Packs and scope",

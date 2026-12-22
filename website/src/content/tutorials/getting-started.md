@@ -1,134 +1,144 @@
 ---
-title: Getting started with a local project
-description: Install a GitHub pack, create a project, run your first template, and inspect the result.
+title: Pass a result between two scripts
+description: Run one script, review the next one and trace the file that connects them. The example uses a single line of text.
 order: 1
 status: ready
 ---
 
-This tutorial is the normal human starting path.
+## Install Linkar
 
-You have a shared pack on GitHub. You want to install it once, create a local project, run one
-template, and inspect the result without learning the whole internals first.
-
-Install Linkar as a CLI tool first.
-
-Recommended:
+Use a fresh directory on Linux or macOS with Git, Bash and Python 3.9 or later.
+Choose one installer.
 
 ```bash
 pipx install git+https://github.com/chaochungkuo/linkar.git
 ```
 
-Alternative for `uv` users:
+If you use uv, run this instead.
 
 ```bash
 uv tool install git+https://github.com/chaochungkuo/linkar.git
 ```
 
-These are user-facing install paths. Template-local Pixi environments and editable installs belong
-to template authoring or Linkar repo development, not to normal Linkar usage.
+Check the installation with `linkar --version`. The two-script demo works on
+0.11 and 0.12. You can run it without a server or a facility account.
 
-## First run
+## Create a local project
 
-Start with the shortest useful flow:
-
-```bash
-linkar config pack add github:IZKF-Genomics/izkf_pack --id izkf_pack
-linkar config pack list --format yaml
-
-linkar config author set --name "Your Name" --email "you@example.org" --organization "IZKF"
-linkar project init --name study
-cd study
-
-linkar run scrna_prep \
-  --input-h5ad /data/study/raw_counts.h5ad \
-  --organism human \
-  --binding default \
-  --verbose
-
-linkar inspect run scrna_prep_001
-```
-
-This gives you:
-
-- a normal project directory
-- `project.yaml` with project schema and creator Linkar version metadata
-- a globally configured GitHub pack cached under Linkar's asset directory
-- reused author metadata from your global Linkar config
-- a stable project-root directory such as `./scrna_prep`
-- Linkar metadata under `.linkar/`
-- project run metadata under `.linkar/meta/` and execution records under `.linkar/runtime/`
-- recorded pack ref and resolved Git revision metadata
-- the option to render a standalone artifact with `linkar render ...`
-
-If the project-level author metadata should differ from your global defaults, update it directly in
-the existing project:
+The CLI installation gives you the command. Clone the repository to get the
+example scripts and their pack configuration.
 
 ```bash
-linkar project author show
-linkar project author set --name "Project Owner" --email "owner@example.org"
+git clone --depth 1 https://github.com/chaochungkuo/linkar.git linkar-examples
+linkar project init --name demo
+cd demo
+linkar pack add ../linkar-examples/examples/packs/chaining --id demo
 ```
 
-## What happens after `linkar run`
+Open `project.yaml`. The pack is registered for this project. A teammate can
+use a different pack in another directory without changing your defaults.
 
-`scrna_prep` is a render-mode template. In project mode, its first `linkar run`:
-
-- materializes and executes the visible workspace at `./scrna_prep`
-- records metadata under `.linkar/meta/scrna_prep_001.json`
-- records execution details under `.linkar/runtime/scrna_prep_001.json`
-
-The workspace does not contain another `.linkar/`; its records live in the single project-root
-`.linkar/`. A later `linkar run scrna_prep` reuses the visible bundle by default, while
-`linkar run scrna_prep --refresh` regenerates it before execution. Direct-mode templates instead
-keep immutable execution workspaces under `.linkar/runs/<instance_id>` and expose a stable
-project-facing path.
-
-The planned project UX is simpler for day-to-day work: one template id should have one active
-workspace by default. Rerendering `scrna_prep` should refresh `./scrna_prep` and update the existing
-`project.yaml` entry after confirmation, while extra history is created only when explicitly
-requested.
-
-## Typical next commands
+## Write the first file
 
 ```bash
-linkar project runs
-linkar inspect run scrna_prep_001
-linkar templates
+linkar run produce_message --message "Batch 42 ready"
+cat produce_message/results/message.txt
 ```
 
-Use `linkar project runs` to review what happened locally, and `linkar inspect run` to read the
-metadata and outputs for one recorded run.
+You should see `Batch 42 ready`. The producer writes a line of text, and Linkar
+records its results directory. In your own project this could be a directory
+of tables needed by a report.
 
-If you started with an ad hoc run before creating a project, you can adopt it when initializing the
-project:
+## Prepare the second script
 
 ```bash
-linkar project init --name study --adopt /path/to/existing_run
+linkar render consume_message --binding default
+cat consume_message/run.sh
+cat consume_message/script.sh
 ```
 
-If you want a standalone runnable artifact instead of an executed run:
+Look for `export RESULTS_DIR=` in the launcher. Its value ends in
+`produce_message_001/results` on a fresh project. The script reads
+`message.txt` from that directory. Nothing has run in the second folder yet.
+
+How did it find the file? The pack author wrote this rule once in
+[`linkar_pack.yaml`](https://github.com/chaochungkuo/linkar/blob/main/examples/packs/chaining/linkar_pack.yaml).
+
+```yaml
+templates:
+  consume_message:
+    params:
+      results_dir:
+        template: produce_message
+        output: results_dir
+```
+
+The consumer asks for `results_dir`. The rule names the producer and its output.
+You chose when to run the producer. Rendering the consumer does not start it again.
+
+## Run and record the result
+
+Run the launcher from the directory it belongs to. Parentheses keep your
+terminal in the project root after the command finishes.
 
 ```bash
-cd ..
-linkar render scrna_prep \
-  --pack github:IZKF-Genomics/izkf_pack \
-  --input-h5ad /data/study/raw_counts.h5ad \
-  --organism human \
-  --binding default \
-  --outdir ./scrna_prep_bundle
-cd scrna_prep_bundle
-bash run.sh
-linkar collect .
+(cd consume_message && bash run.sh) && cat consume_message/results/consumed.txt
 ```
 
-Because this render happens outside the project, the bundle keeps portable `.linkar/meta.json` and
-`.linkar/runtime.json` records inside its own directory.
+Expected output
 
-This is the Linkar user path.
+```text
+consumed: Batch 42 ready
+```
 
-Template authoring is separate. If you clone the Linkar repository, the bundled `examples/packs/*`
-packs are useful for learning the template contract. Template repos can use `test.sh`, `test.py`,
-Pixi, pytest, or other local tooling, but that is template-author workflow rather than the main
-Linkar runtime path.
+After checking the result, record the successful manual run.
 
-Next, read [Using global packs vs project packs](../packs-and-scope/) to decide when a pack should
-live in your personal config and when it should be saved into a project.
+```bash
+linkar collect ./consume_message
+linkar inspect run consume_message --format json
+```
+
+If execution failed, use `linkar collect ./consume_message --state failed`
+instead. Collection records the state you supply and defaults to completed.
+
+In the JSON, find this part of the record.
+
+```json
+{
+  "param_provenance": {
+    "results_dir": {
+      "binding_source": "output",
+      "output": "results_dir",
+      "source": "binding",
+      "template": "produce_message"
+    }
+  }
+}
+```
+
+This answers a question a directory listing alone cannot answer. Who chose the
+input? Here the pack's rule selected a recorded output. On Linkar 0.12 or later,
+run `linkar status` for a quick check of both records and their paths.
+
+## Try a second batch
+
+Stay in `demo`. Give the second consumer its own directory to preserve the
+reviewed launcher and result from the first batch.
+
+```bash
+linkar run produce_message --message "Batch 43 ready"
+linkar render consume_message --binding default --outdir ./batch43
+(cd batch43 && bash run.sh) && cat batch43/results/consumed.txt
+```
+
+You should now see `consumed: Batch 43 ready`. Check the first result again with
+`cat consume_message/results/consumed.txt`. It still says `Batch 42 ready`.
+After verifying the new result, run `linkar collect ./batch43`. Use the directory
+path to inspect a specific run when more than one has the same template ID.
+
+## Apply it to your project
+
+- To wrap an existing script, follow [the shell template tutorial](../authoring-script-sh/).
+- To reuse a team's pack, see [pack scope and configuration](../packs-and-scope/).
+- To start from an existing Linkar run, use `linkar project init --name study --adopt /path/to/run` from the directory where you want to create the project.
+- To use an agent, follow [the automation tutorial](../using-linkar-from-agents/).

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from linkar.runtime.maintenance import execution_guard
 
 import json
@@ -18,7 +19,7 @@ from typing import Any
 
 from linkar import __version__
 from linkar.assets import resolve_asset_refs
-from linkar.errors import ExecutionError, ProjectValidationError, TemplateValidationError
+from linkar.errors import ExecutionError, ParameterResolutionError, ProjectValidationError, TemplateValidationError
 from linkar.runtime.bindings import (
     load_binding_config,
     resolve_bound_outdir,
@@ -46,6 +47,7 @@ from linkar.runtime.shared import (
 )
 from linkar.runtime.templates import combined_configured_pack_entries, load_template
 from linkar.runtime.process_output import BoundedLog, OutputTail
+from linkar.runtime.usage import REDACTED, redact, redact_params, secret_values, sensitive_names, sensitive_output
 
 
 def next_instance_id(template_id: str, project: Project | None = None) -> str:
@@ -53,11 +55,18 @@ def next_instance_id(template_id: str, project: Project | None = None) -> str:
         stamp = utc_now().strftime("%Y%m%d_%H%M%S_%f")
         return f"{template_id}_{stamp}"
 
-    matches = 0
-    for item in project.data.get("templates", []):
-        if item.get("id") == template_id:
-            matches += 1
-    return f"{template_id}_{matches + 1:03d}"
+    pattern = re.compile(rf"{re.escape(template_id)}_(\d+)$")
+    reserved_ids = [str(item.get("instance_id", "")) for item in project.data.get("templates", [])]
+    for folder, suffix in (("runs", ""), ("meta", ".json"), ("runtime", ".json")):
+        state_dir = project.root / ".linkar" / folder
+        if state_dir.is_dir():
+            reserved_ids.extend(
+                path.name.removesuffix(suffix)
+                for path in state_dir.iterdir()
+                if path.name.endswith(suffix)
+            )
+    numbers = [int(match.group(1)) for name in reserved_ids if (match := pattern.fullmatch(name))]
+    return f"{template_id}_{max(numbers, default=0) + 1:03d}"
 
 
 def infer_default_binding_ref(
@@ -343,6 +352,15 @@ def resolve_param_placeholders(
         rendered = updated
 
 
+def rendered_assignment(key: str, value: Any, sensitive: set[str], *, export: bool = True) -> str:
+    name = env_key(key) if export else key
+    prefix = "export " if export else ""
+    if key in sensitive and value not in (None, "", []):
+        source = env_key(key)
+        return f'{prefix}{name}="${{{source}:?Set {source} before running}}"'
+    return f"{prefix}{name}={shlex.quote(format_env_value(value))}"
+
+
 def render_launcher(
     launcher_path: Path,
     template: TemplateSpec,
@@ -365,8 +383,9 @@ def render_launcher(
         lines.append(f"export LINKAR_PACK_ROOT={shlex.quote(str(template.pack_root))}")
     if project_obj is not None:
         lines.append(f"export LINKAR_PROJECT_DIR={shlex.quote(str(project_obj.root))}")
+    sensitive = sensitive_names(template)
     for key, value in sorted(resolved_params.items()):
-        lines.append(f"export {env_key(key)}={shlex.quote(format_env_value(value))}")
+        lines.append(rendered_assignment(key, value, sensitive))
     if template.run_command is not None:
         command = resolve_param_placeholders(template.run_command, resolved_params, for_render=False)
         lines.append(f"exec bash -lc {shlex.quote(command)}")
@@ -386,6 +405,7 @@ def render_entry_script(
     resolved_params: dict[str, Any],
     instance_id: str,
     project_obj: Project | None,
+    sensitive: set[str],
 ) -> Path:
     original_text = script_path.read_text(encoding="utf-8")
     original_lines = original_text.splitlines()
@@ -411,7 +431,7 @@ def render_entry_script(
     if project_obj is not None:
         lines.append(f"export LINKAR_PROJECT_DIR={shlex.quote(str(project_obj.root))}")
     for key, value in sorted(resolved_params.items()):
-        lines.append(f"export {env_key(key)}={shlex.quote(format_env_value(value))}")
+        lines.append(rendered_assignment(key, value, sensitive))
     lines.append("")
     lines.extend(original_lines[body_start:])
     script_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -493,7 +513,8 @@ def execute_optional_render_command(
         instance_id,
         project_obj,
     )
-    return execute_subprocess(["bash", "-lc", command], cwd=output_dir, env=env, verbose=verbose)
+    return execute_subprocess(["bash", "-lc", command], cwd=output_dir, env=env, verbose=verbose,
+                              secrets=secret_values(template, resolved_params), discard_output=sensitive_output(template))
 
 
 def write_render_script(
@@ -503,7 +524,11 @@ def write_render_script(
     instance_id: str,
     project_obj: Project | None,
     output_dir: Path,
+    *,
+    sensitive: set[str] | None = None,
 ) -> Path:
+    if sensitive is None:
+        sensitive = sensitive_names(template)
     lines = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
@@ -527,7 +552,7 @@ def write_render_script(
             )
         for key in used_keys:
             value = resolved_params[key]
-            lines.append(f"{key}={shlex.quote(format_env_value(value))}")
+            lines.append(rendered_assignment(key, value, sensitive, export=False))
         if used_keys:
             lines.extend(
                 [
@@ -546,6 +571,7 @@ def write_render_script(
                 resolved_params,
                 instance_id,
                 project_obj,
+                sensitive,
             )
         lines.extend(
             [
@@ -559,7 +585,7 @@ def write_render_script(
         if project_obj is not None:
             lines.append(f"export LINKAR_PROJECT_DIR={shlex.quote(str(project_obj.root))}")
         for key, value in sorted(resolved_params.items()):
-            lines.append(f"export {env_key(key)}={shlex.quote(format_env_value(value))}")
+            lines.append(rendered_assignment(key, value, sensitive))
         lines.append(f'exec "./{entry_name}"')
     script_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     script_path.chmod(0o755)
@@ -583,16 +609,48 @@ def localized_render_path(
     return candidate
 
 
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def staged_file_record(source_path: Path, target: Path, output_dir: Path) -> dict[str, Any]:
+    return {
+        "original_path": str(source_path.resolve()),
+        "snapshot_path": f"./{target.relative_to(output_dir).as_posix()}",
+        "render_sha256": file_sha256(target),
+        "size_bytes": target.stat().st_size,
+    }
+
+
+def _copy_staged_file(source: Path, target: Path) -> None:
+    if source.resolve() == target.resolve():
+        return
+    if target.is_symlink():
+        raise OSError("Refusing to overwrite a symbolic link")
+    if target.exists() and source.samefile(target):
+        return
+    shutil.copy2(source, target)
+
+
 def localize_render_params(
     template: TemplateSpec,
     resolved_params: dict[str, Any],
     param_provenance: dict[str, dict[str, Any]],
     output_dir: Path,
+    *,
+    include_bound_files: bool = True,
 ) -> dict[str, Any]:
     localized = dict(resolved_params)
     for key, spec in template.params.items():
-        provenance = param_provenance.get(key) or {}
-        if provenance.get("source") != "binding":
+        provenance = param_provenance.setdefault(key, {})
+        stage = (spec or {}).get("stage")
+        if stage == "reference" or (
+            stage != "copy" and (not include_bound_files or provenance.get("source") != "binding")
+        ):
             continue
         param_type = (spec or {}).get("type", "str")
         value = localized.get(key)
@@ -601,15 +659,16 @@ def localize_render_params(
             if source_path.is_file():
                 target = localized_render_path(output_dir, key, source_path)
                 try:
-                    shutil.copy2(source_path, target)
+                    _copy_staged_file(source_path, target)
                 except OSError as exc:
                     raise ExecutionError(
-                        f"Could not copy bound file parameter '{key}' into the rendered bundle: "
+                        f"Could not copy staged file parameter '{key}' into the rendered bundle: "
                         f"{source_path} -> {target}\n"
                         f"{exc}\n"
                         "Check the source and output directory permissions, or choose a different directory with --outdir."
                     ) from exc
                 localized[key] = f"./{target.name}"
+                provenance["staged_file"] = staged_file_record(source_path, target, output_dir)
         elif param_type == "list[path]" and isinstance(value, list):
             localized_items: list[str] = []
             changed = False
@@ -618,21 +677,56 @@ def localize_render_params(
                 if source_path.is_file():
                     target = localized_render_path(output_dir, key, source_path, index=idx)
                     try:
-                        shutil.copy2(source_path, target)
+                        _copy_staged_file(source_path, target)
                     except OSError as exc:
                         raise ExecutionError(
-                            f"Could not copy bound file parameter '{key}' item {idx} into the rendered bundle: "
+                            f"Could not copy staged file parameter '{key}' item {idx} into the rendered bundle: "
                             f"{source_path} -> {target}\n"
                             f"{exc}\n"
                             "Check the source and output directory permissions, or choose a different directory with --outdir."
                         ) from exc
                     localized_items.append(f"./{target.name}")
+                    provenance.setdefault("staged_files", []).append(
+                        staged_file_record(source_path, target, output_dir)
+                    )
                     changed = True
                 else:
                     localized_items.append(item)
             if changed:
                 localized[key] = localized_items
     return localized
+
+
+def refresh_staged_file_provenance(metadata: dict[str, Any], outdir: Path) -> None:
+    provenance = metadata.get("param_provenance")
+    if not isinstance(provenance, dict):
+        return
+    for item in provenance.values():
+        if not isinstance(item, dict):
+            continue
+        records: list[dict[str, Any]] = []
+        staged_file = item.get("staged_file")
+        if isinstance(staged_file, dict):
+            records.append(staged_file)
+        staged_files = item.get("staged_files")
+        if isinstance(staged_files, list):
+            records.extend(record for record in staged_files if isinstance(record, dict))
+        for record in records:
+            snapshot_path = record.get("snapshot_path")
+            if not isinstance(snapshot_path, str) or not snapshot_path:
+                continue
+            candidate = (outdir / snapshot_path).resolve()
+            try:
+                candidate.relative_to(outdir.resolve())
+            except ValueError:
+                record["missing_at_collection"] = True
+                continue
+            if not candidate.is_file():
+                record["missing_at_collection"] = True
+                continue
+            execution_sha256 = file_sha256(candidate)
+            record["execution_sha256"] = execution_sha256
+            record["manually_modified_after_render"] = execution_sha256 != record.get("render_sha256")
 
 
 def project_record_paths(project: Project, instance_id: str) -> tuple[Path, Path]:
@@ -660,8 +754,14 @@ def runtime_path_for_meta(meta_path: Path) -> Path:
     return meta_path.with_name("runtime.json")
 
 
-def can_reuse_render_bundle(output_dir: Path, meta_path: Path | None) -> bool:
-    return (output_dir / "run.sh").exists() and meta_path is not None and meta_path.exists()
+def can_reuse_render_bundle(
+    output_dir: Path, meta_path: Path | None, template: TemplateSpec
+) -> bool:
+    if not (output_dir / "run.sh").is_file() or meta_path is None or not meta_path.is_file():
+        return False
+    metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+    pack = metadata.get("pack") or {}
+    return metadata.get("template") == template.id and pack.get("ref") == template.pack_ref
 
 
 def ensure_render_outdir_is_empty(output_dir: Path) -> None:
@@ -736,6 +836,7 @@ def prepare_template_execution(
     Path,
     dict[str, Any] | None,
     dict[str, str],
+    bool,
 ]:
     if isinstance(project, (str, Path)):
         project_obj = load_project(project)
@@ -782,7 +883,7 @@ def prepare_template_execution(
         candidate_output_dir = determine_render_outdir(template, project_obj, None, "preview")
         candidate_meta_path = project_meta_for_workspace(project_obj, candidate_output_dir)
         if (
-            can_reuse_render_bundle(candidate_output_dir, candidate_meta_path)
+            can_reuse_render_bundle(candidate_output_dir, candidate_meta_path, template)
             and not refresh
             and not params
             and binding_ref is None
@@ -805,6 +906,9 @@ def prepare_template_execution(
             warnings,
             existing_binding_ref,
         ) = load_existing_render_bundle_context(existing_meta_path)
+        for name in sensitive_names(template):
+            if resolved_params.get(name) == REDACTED:
+                raise ParameterResolutionError(f"Missing required param: {name}")
         # Flags are one-shot CLI actions, not persistent configuration. A bare
         # follow-up run must not repeat an earlier --prepare, --new, or similar
         # action merely because the rendered bundle metadata recorded it.
@@ -845,8 +949,10 @@ def prepare_template_execution(
             linkar_dir,
             outdir_provenance,
             env,
+            True,
         )
 
+    sensitive_names(template)
     resolved_params, param_provenance, warnings = resolve_params_detailed_with_warnings(
         template,
         cli_params=params,
@@ -887,6 +993,8 @@ def prepare_template_execution(
     if display_dir is None:
         display_dir = output_dir
 
+    if output_dir != display_dir:
+        ensure_project_alias_available(display_dir)
     ensure_required_tools_available(template)
     if action == "render":
         ensure_render_outdir_is_empty(output_dir)
@@ -908,6 +1016,12 @@ def prepare_template_execution(
     except OSError as exc:
         raise ExecutionError(f"Cannot create Linkar metadata directory {linkar_dir}: {exc}") from exc
 
+    stage_runtime_bundle(template, output_dir, include_template_spec=include_template_spec)
+    if action == "run":
+        resolved_params = localize_render_params(
+            template, resolved_params, param_provenance, output_dir, include_bound_files=False
+        )
+
     env = template_execution_environment()
     for key, value in resolved_params.items():
         env[env_key(key)] = format_env_value(value)
@@ -919,8 +1033,6 @@ def prepare_template_execution(
         env["LINKAR_PACK_ROOT"] = str(template.pack_root)
     if project_obj is not None:
         env["LINKAR_PROJECT_DIR"] = str(project_obj.root)
-
-    stage_runtime_bundle(template, output_dir, include_template_spec=include_template_spec)
 
     return (
         project_obj,
@@ -935,6 +1047,7 @@ def prepare_template_execution(
         linkar_dir,
         outdir_provenance,
         env,
+        False,
     )
 
 
@@ -977,22 +1090,50 @@ def build_run_command(
     return [str((output_dir / template.run_entry).resolve())]
 
 
+def reused_bundle_command(template: TemplateSpec, output_dir: Path) -> list[str]:
+    launcher = output_dir / "run.sh"
+    original = launcher.read_text(encoding="utf-8")
+    script = original
+    for key, spec in template.params.items():
+        if spec.get("type") != "flag":
+            continue
+        # Older launchers hardcode one-shot flags. Reset generated assignments
+        # for execution while preserving the original file.
+        for assignment in (f"export {env_key(key)}", key):
+            script = re.sub(
+                rf"(?m)^{re.escape(assignment)}=true$",
+                f"{assignment}=false",
+                script,
+                count=1,
+            )
+    if script != original:
+        return ["bash", "-c", script, str(launcher)]
+    return [str(launcher)]
+
+
 def execute_subprocess(
     command: list[str],
     *,
     cwd: Path,
     env: dict[str, str],
     verbose: bool = False,
+    secrets: list[str] | None = None,
+    discard_output: bool = False,
+    log_dir: Path | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Any, Any]:
     started_at = utc_now()
-    log_root = (Path(env["LINKAR_PROJECT_DIR"]) / ".linkar" / "logs" /
-                env.get("LINKAR_INSTANCE_ID", "execution")) if env.get("LINKAR_PROJECT_DIR") else cwd / ".linkar" / "logs"
+    if log_dir is not None:
+        log_root = log_dir
+    elif env.get("LINKAR_PROJECT_DIR"):
+        log_root = Path(env["LINKAR_PROJECT_DIR"]) / ".linkar" / "logs" / env.get("LINKAR_INSTANCE_ID", "execution")
+    else:
+        log_root = cwd / ".linkar" / "logs"
     log_root.mkdir(parents=True, exist_ok=True)
     if verbose and should_use_pty_for_verbose_output():
         master_fd, slave_fd = pty.openpty()
         os.set_blocking(master_fd, False)
         stdout_chunks = OutputTail()
-        log = BoundedLog(log_root / "stdout.log")
+        log = BoundedLog(log_root / "stdout.log", secrets, discard=discard_output)
         try:
             process = subprocess.Popen(
                 command,
@@ -1023,7 +1164,8 @@ def execute_subprocess(
                         break
                     had_output = True
                     text = chunk.decode(errors="replace")
-                    stdout_chunks.append(text)
+                    if not discard_output:
+                        stdout_chunks.append(text)
                     log.append(chunk)
                     sys.stdout.write(text)
                     sys.stdout.flush()
@@ -1031,6 +1173,7 @@ def execute_subprocess(
                 break
 
         os.close(master_fd)
+        log.finish()
 
         finished_at = utc_now()
         completed = subprocess.CompletedProcess(
@@ -1051,7 +1194,7 @@ def execute_subprocess(
     )
     stdout_chunks = OutputTail()
     stderr_chunks = OutputTail()
-    logs = [BoundedLog(log_root / name) for name in ("stdout.log", "stderr.log")]
+    logs = [BoundedLog(log_root / name, secrets, discard=discard_output) for name in ("stdout.log", "stderr.log")]
 
     def pump(stream: Any, sink: Any, chunks: OutputTail, log: BoundedLog) -> None:
         if stream is None:
@@ -1061,14 +1204,17 @@ def execute_subprocess(
             while True:
                 data = stream.read1(16384)
                 if not data:
+                    log.finish()
                     final = decoder.decode(b"", final=True)
-                    chunks.append(final)
+                    if not discard_output:
+                        chunks.append(final)
                     if verbose:
                         sink.write(final)
                         sink.flush()
                     break
                 line = decoder.decode(data)
-                chunks.append(line)
+                if not discard_output:
+                    chunks.append(line)
                 log.append(data)
                 if verbose:
                     sink.write(line)
@@ -1267,14 +1413,17 @@ def adopt_run_into_project(
     return entry
 
 
+def ensure_project_alias_available(alias_dir: Path) -> None:
+    if alias_dir.exists() and not alias_dir.is_symlink():
+        raise ProjectValidationError(
+            f"Cannot create project alias at {alias_dir}: path already exists and is not a symlink"
+        )
+
+
 def sync_project_alias(output_dir: Path, alias_dir: Path) -> None:
-    if alias_dir.exists() or alias_dir.is_symlink():
-        if alias_dir.is_symlink() or alias_dir.is_file():
-            alias_dir.unlink()
-        else:
-            raise ProjectValidationError(
-                f"Cannot create project alias at {alias_dir}: path already exists and is not a symlink"
-            )
+    ensure_project_alias_available(alias_dir)
+    if alias_dir.is_symlink():
+        alias_dir.unlink()
     alias_dir.symlink_to(output_dir, target_is_directory=True)
 
 
@@ -1443,6 +1592,23 @@ def _stale_duplicate_path_runs(
     return duplicates
 
 
+def history_deletion_blocker(
+    project: Project, entry: dict[str, Any], retained: list[dict[str, Any]]
+) -> str | None:
+    history = _entry_history_path(project.root, entry)
+    if history is None:
+        return "Run does not record a removable history path"
+    if entry.get("adopted"):
+        return "Adopted run data is managed outside this project's run history"
+    if history == project.root or history in project.root.parents:
+        return "History path contains the project"
+    for other in retained:
+        for path in (_entry_history_path(project.root, other), _entry_visible_path(project.root, other)):
+            if path is not None and (path == history or history in path.parents or path in history.parents):
+                return "History path overlaps a retained run"
+    return None
+
+
 def prune_project_runs(
     *,
     project: str | Path | Project | None = None,
@@ -1497,20 +1663,12 @@ def prune_project_runs(
     kept_templates = [entry for index, entry in enumerate(templates) if index not in prune_indices]
     removed_entries = [dict(templates[index]) for index in sorted(prune_indices)]
 
-    protected_paths: set[str] = set()
-    for entry in kept_templates:
-        for resolved in (
-            _entry_history_path(project_obj.root, entry),
-            _entry_visible_path(project_obj.root, entry),
-        ):
-            if resolved is not None:
-                protected_paths.add(str(resolved))
-
     deleted_paths: list[str] = []
     skipped_paths: list[str] = []
     missing_paths: list[str] = []
     seen_history_paths: set[str] = set()
 
+    protected_entries = kept_templates + [entry for entry in removed_entries if entry.get("adopted")]
     for entry in removed_entries:
         history_path = _entry_history_path(project_obj.root, entry)
         if history_path is None:
@@ -1519,7 +1677,7 @@ def prune_project_runs(
         if history_path_str in seen_history_paths:
             continue
         seen_history_paths.add(history_path_str)
-        if history_path_str in protected_paths:
+        if history_deletion_blocker(project_obj, entry, protected_entries):
             skipped_paths.append(history_path_str)
             continue
         if not delete_files:
@@ -1586,10 +1744,10 @@ def remove_project_run(
     if removed is None:
         raise ProjectValidationError(f"Run not found in project: {run_ref}")
 
-    project_obj.data["templates"] = kept
-    save_yaml(project_obj.root / "project.yaml", project_obj.data)
-
     if delete_files:
+        blocker = history_deletion_blocker(project_obj, removed, kept)
+        if blocker:
+            raise ProjectValidationError(f"Cannot delete run files: {blocker}. Remove the run without --delete-files to detach it.")
         history_path_str = removed.get("_history_path_resolved")
         if not isinstance(history_path_str, str) or not history_path_str:
             raise ProjectValidationError(f"Run '{removed.get('instance_id')}' does not record a removable history path")
@@ -1599,6 +1757,9 @@ def remove_project_run(
                 history_path.unlink()
             else:
                 shutil.rmtree(history_path)
+
+    project_obj.data["templates"] = kept
+    save_yaml(project_obj.root / "project.yaml", project_obj.data)
 
     return {
         "id": removed.get("id"),
@@ -1793,6 +1954,7 @@ def collect_run_outputs(
     metadata["outputs"] = outputs
     metadata["collected_at"] = utc_now().isoformat()
     metadata["state"] = state
+    refresh_staged_file_provenance(metadata, outdir)
     write_json(meta_path, metadata)
     project_updated = maybe_update_project_outputs(meta_path, outputs, project_obj, state=state)
     return {
@@ -1886,8 +2048,10 @@ def test_template(
     completed, started_at, finished_at = execute_subprocess(
         command,
         cwd=template.root,
+        log_dir=linkar_dir / "logs",
         env=env,
         verbose=verbose,
+        discard_output=sensitive_output(template),
     )
 
     runtime_path = linkar_dir / "runtime.json"
@@ -1943,6 +2107,7 @@ def run_template(
         linkar_dir,
         outdir_provenance,
         env,
+        reused_bundle,
     ) = prepare_template_execution(
         template_ref,
         params,
@@ -1953,6 +2118,8 @@ def run_template(
         refresh=refresh,
     )
 
+    secrets = secret_values(template, resolved_params)
+    safe_params = redact_params(template, resolved_params)
     meta_path, runtime_path = run_record_paths(output_dir, project_obj, instance_id)
     if project_obj is not None and template.run_mode == "render" and output_dir == display_dir:
         stale_runs = _stale_duplicate_path_runs(
@@ -1978,13 +2145,24 @@ def run_template(
                 }
             )
 
-    command = build_run_command(template, output_dir, resolved_params, instance_id, project_obj)
+    if reused_bundle:
+        command = [str(output_dir / "run.sh")]
+        execution_command = reused_bundle_command(template, output_dir)
+    else:
+        command = build_run_command(template, output_dir, resolved_params, instance_id, project_obj)
+        execution_command = command
+    refresh_staged_file_provenance({"param_provenance": param_provenance}, output_dir)
+    command = redact(command, secrets)
+    warnings = redact(warnings, secrets)
+    param_provenance = redact(param_provenance, secrets)
+    outdir_provenance = redact(outdir_provenance, secrets)
     write_json(runtime_path, {"command": command, "cwd": str(output_dir),
                               "state": "running", "success": None, "returncode": None,
                               "started_at": utc_now().isoformat(), "finished_at": None})
     try:
         completed, started_at, finished_at = execute_subprocess(
-            command, cwd=output_dir, env=env, verbose=verbose,
+            execution_command, cwd=output_dir, env=env, verbose=verbose, secrets=secrets,
+            discard_output=sensitive_output(template),
         )
     except BaseException:
         # A caller interruption does not prove that every child process exited.
@@ -2004,13 +2182,13 @@ def run_template(
             "started_at": started_at.isoformat(),
             "finished_at": finished_at.isoformat(),
             "duration_seconds": (finished_at - started_at).total_seconds(),
-            "stdout": completed.stdout,
-            "stderr": completed.stderr,
+            "stdout": redact(completed.stdout, secrets),
+            "stderr": redact(completed.stderr, secrets),
             "warnings": warnings,
         },
     )
 
-    outputs = collect_outputs(template, output_dir)
+    outputs = redact(collect_outputs(template, output_dir), secrets)
     state = "completed" if completed.returncode == 0 else "failed"
     write_json(
         meta_path,
@@ -2018,7 +2196,7 @@ def run_template(
             "template": template.id,
             "template_version": template.version,
             "instance_id": instance_id,
-            "params": resolved_params,
+            "params": safe_params,
             "param_provenance": param_provenance,
             "declared_outputs": declared_outputs_or_default(template.outputs),
             "cleanup": template.cleanup,
@@ -2058,7 +2236,7 @@ def run_template(
             instance_id=instance_id,
             outdir=output_dir,
             display_outdir=display_dir,
-            params=resolved_params,
+            params=safe_params,
             outputs=outputs,
             meta_path=meta_path,
             state=state,
@@ -2093,6 +2271,7 @@ def render_template(
     outdir: str | Path | None = None,
     pack_refs: str | Path | list[str | Path] | None = None,
     binding_ref: str | Path | None = None,
+    verbose: bool = False,
 ) -> dict[str, Any]:
     (
         project_obj,
@@ -2107,6 +2286,7 @@ def render_template(
         linkar_dir,
         outdir_provenance,
         _env,
+        _reused_bundle,
     ) = prepare_template_execution(
         template_ref,
         params,
@@ -2118,6 +2298,11 @@ def render_template(
         action="render",
     )
     resolved_params = localize_render_params(template, resolved_params, param_provenance, output_dir)
+    secrets = secret_values(template, resolved_params)
+    safe_params = redact_params(template, resolved_params)
+    warnings = redact(warnings, secrets)
+    param_provenance = redact(param_provenance, secrets)
+    outdir_provenance = redact(outdir_provenance, secrets)
 
     launcher_command = [
         str(
@@ -2131,13 +2316,15 @@ def render_template(
             ).resolve()
         )
     ]
+    if secrets:
+        Path(launcher_command[0]).chmod(0o700)
     render_hook_result = execute_optional_render_command(
         template,
         resolved_params,
         instance_id,
         project_obj,
         output_dir,
-        verbose=template.run_verbose_by_default,
+        verbose=verbose,
     )
     if render_hook_result is None:
         started_at = utc_now()
@@ -2169,6 +2356,7 @@ def render_template(
                 stderr=completed.stderr,
             )
 
+    runtime_command = redact(runtime_command, secrets)
     meta_path, runtime_path = run_record_paths(output_dir, project_obj, instance_id)
     write_json(
         runtime_path,
@@ -2180,8 +2368,8 @@ def render_template(
             "started_at": started_at.isoformat(),
             "finished_at": finished_at.isoformat(),
             "duration_seconds": (finished_at - started_at).total_seconds(),
-            "stdout": completed.stdout,
-            "stderr": completed.stderr,
+            "stdout": redact(completed.stdout, secrets),
+            "stderr": redact(completed.stderr, secrets),
             "warnings": warnings,
         },
     )
@@ -2191,7 +2379,7 @@ def render_template(
             f"See {runtime_path}"
         )
 
-    outputs = collect_outputs(template, output_dir) if template.render_command is not None else {}
+    outputs = redact(collect_outputs(template, output_dir), secrets) if template.render_command is not None else {}
 
     write_json(
         meta_path,
@@ -2199,7 +2387,7 @@ def render_template(
             "template": template.id,
             "template_version": template.version,
             "instance_id": instance_id,
-            "params": resolved_params,
+            "params": safe_params,
             "param_provenance": param_provenance,
             "declared_outputs": declared_outputs_or_default(template.outputs),
             "cleanup": template.cleanup,
@@ -2237,7 +2425,7 @@ def render_template(
             instance_id=instance_id,
             outdir=output_dir,
             display_outdir=display_dir,
-            params=resolved_params,
+            params=safe_params,
             outputs=outputs,
             meta_path=meta_path,
             state="rendered",

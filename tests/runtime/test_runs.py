@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from linkar.errors import ExecutionError, TemplateValidationError
+from linkar.errors import ExecutionError, ProjectValidationError, TemplateValidationError
 from linkar.runtime.config import save_global_config
 from linkar.runtime.config import load_global_config
 from linkar.runtime.projects import init_project, load_project
@@ -34,6 +34,7 @@ from linkar.runtime.runs import (
     should_use_pty_for_verbose_output,
     stage_runtime_bundle,
     run_template,
+    remove_project_run,
 )
 from linkar.runtime.templates import load_template
 
@@ -292,9 +293,80 @@ def test_localize_render_params_reports_bound_file_copy_failures(
         )
 
     message = str(exc_info.value)
-    assert "Could not copy bound file parameter 'samplesheet'" in message
+    assert "Could not copy staged file parameter 'samplesheet'" in message
     assert "cannot preserve metadata" in message
     assert "--outdir" in message
+
+
+def test_render_stage_copy_snapshots_explicit_file_and_tracks_manual_edits(tmp_path: Path) -> None:
+    template_dir = make_template(
+        tmp_path / "templates",
+        "staged_input_demo",
+        "#!/usr/bin/env bash\nset -euo pipefail\n",
+    )
+    spec_path = template_dir / "linkar_template.yaml"
+    spec_path.write_text(
+        spec_path.read_text(encoding="utf-8").replace(
+            "  name:\n    type: str\n    required: true",
+            "  samplesheet:\n    type: path\n    required: true\n    stage: copy",
+        ),
+        encoding="utf-8",
+    )
+    source_file = tmp_path / "RunManifest.csv"
+    source_file.write_text("sample,lane\nS1,1\n", encoding="utf-8")
+
+    result = render_template(
+        template_dir,
+        params={"samplesheet": str(source_file)},
+        outdir=tmp_path / "rendered",
+    )
+    outdir = Path(result["history_outdir"])
+    snapshot = outdir / "RunManifest.csv"
+    meta_path = outdir / ".linkar" / "meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    staged = meta["param_provenance"]["samplesheet"]["staged_file"]
+
+    assert snapshot.read_text(encoding="utf-8") == "sample,lane\nS1,1\n"
+    assert meta["params"]["samplesheet"] == "./RunManifest.csv"
+    assert staged["original_path"] == str(source_file.resolve())
+    assert staged["snapshot_path"] == "./RunManifest.csv"
+    assert len(staged["render_sha256"]) == 64
+
+    snapshot.write_text("sample,lane\nS1,1\nS2,2\n", encoding="utf-8")
+    collect_run_outputs(outdir, state="rendered")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    staged = meta["param_provenance"]["samplesheet"]["staged_file"]
+    assert staged["execution_sha256"] != staged["render_sha256"]
+    assert staged["manually_modified_after_render"] is True
+
+
+def test_render_stage_reference_keeps_explicit_file_external(tmp_path: Path) -> None:
+    template_dir = make_template(
+        tmp_path / "templates",
+        "referenced_input_demo",
+        "#!/usr/bin/env bash\nset -euo pipefail\n",
+    )
+    spec_path = template_dir / "linkar_template.yaml"
+    spec_path.write_text(
+        spec_path.read_text(encoding="utf-8").replace(
+            "  name:\n    type: str\n    required: true",
+            "  input_h5ad:\n    type: path\n    required: true\n    stage: reference",
+        ),
+        encoding="utf-8",
+    )
+    source_file = tmp_path / "matrix.h5ad"
+    source_file.write_bytes(b"matrix")
+
+    result = render_template(
+        template_dir,
+        params={"input_h5ad": str(source_file)},
+        outdir=tmp_path / "rendered",
+    )
+    outdir = Path(result["history_outdir"])
+    meta = json.loads((outdir / ".linkar" / "meta.json").read_text(encoding="utf-8"))
+    assert meta["params"]["input_h5ad"] == str(source_file.resolve())
+    assert not (outdir / "matrix.h5ad").exists()
+    assert "staged_file" not in meta["param_provenance"]["input_h5ad"]
 
 
 def test_render_shell_wrapper_detection_only_applies_to_script_sh_entries(tmp_path: Path) -> None:
@@ -1462,3 +1534,161 @@ def test_render_template_checks_required_tools_before_creating_output_dir(
         render_template(template_dir, outdir=outdir)
 
     assert not outdir.exists()
+
+
+def test_next_instance_id_reserves_existing_records_and_orphan_directories(tmp_path: Path) -> None:
+    project = load_project(init_project(tmp_path / "project"))
+    project.data["templates"] = [{"id": "demo", "instance_id": "demo_006"}]
+    state_dir = project.root / ".linkar"
+    (state_dir / "runs" / "demo_008").mkdir(parents=True)
+    (state_dir / "runtime").mkdir(exist_ok=True)
+    (state_dir / "runtime" / "demo_010.json").write_text("{}")
+    assert next_instance_id("demo", project) == "demo_011"
+
+
+def test_project_alias_does_not_replace_an_ordinary_file(tmp_path: Path) -> None:
+    history = tmp_path / "history"
+    history.mkdir()
+    alias = tmp_path / "demo"
+    alias.write_text("important")
+    with pytest.raises(ProjectValidationError, match="already exists"):
+        sync_project_alias(history, alias)
+    assert alias.read_text() == "important"
+
+
+@pytest.mark.parametrize("adopted", [False, True])
+def test_remove_run_with_protected_history_preserves_records(tmp_path: Path, adopted: bool) -> None:
+    project = load_project(init_project(tmp_path / "project"))
+    history = tmp_path / "shared"
+    history.mkdir()
+    (history / "important").write_text("data")
+    project.data["templates"] = [
+        {"id": "demo", "instance_id": "demo_001", "path": str(history), "adopted": adopted}
+    ]
+    if not adopted:
+        project.data["templates"].append(
+            {"id": "demo", "instance_id": "demo_002", "path": str(history)}
+        )
+    save_yaml(project.root / "project.yaml", project.data)
+    with pytest.raises(ProjectValidationError, match="Cannot delete run files"):
+        remove_project_run("demo_001", project=project, delete_files=True)
+    assert (history / "important").read_text() == "data"
+    assert load_project(project.root).data["templates"][0]["instance_id"] == "demo_001"
+
+
+def test_run_stage_copy_tracks_execution_snapshot(tmp_path: Path) -> None:
+    template = make_template(
+        tmp_path, "stage_demo", '#!/usr/bin/env bash\ncat "$SAMPLESHEET" > results/copy.txt\n'
+    )
+    spec = template / "linkar_template.yaml"
+    spec.write_text(spec.read_text().replace(
+        "  name:\n    type: str\n    required: true",
+        "  samplesheet:\n    type: path\n    required: true\n    stage: copy",
+    ))
+    source = tmp_path / "input.txt"
+    source.write_text("source")
+    result = run_template(template, params={"samplesheet": str(source)}, outdir=tmp_path / "out")
+    outdir = Path(result["history_outdir"])
+    assert (outdir / "results/copy.txt").read_text() == "source"
+    meta = json.loads(Path(result["meta"]).read_text())
+    record = meta["param_provenance"]["samplesheet"]["staged_file"]
+    assert record["execution_sha256"] == record["render_sha256"]
+    assert record["snapshot_path"] == "./input.txt"
+
+    local = outdir / "input.txt"
+    local.write_text("reviewed")
+    result = run_template(template, params={"samplesheet": str(local)}, outdir=outdir)
+    assert (outdir / "results/copy.txt").read_text() == "reviewed"
+    meta = json.loads(Path(result["meta"]).read_text())
+    assert meta["param_provenance"]["samplesheet"]["staged_file"]["original_path"] == str(local)
+    assert local.read_text() == "reviewed"
+
+
+def test_reused_command_launcher_preserves_edits_and_resets_flags(tmp_path: Path) -> None:
+    template = tmp_path / "demo"
+    template.mkdir()
+    (template / "linkar_template.yaml").write_text(
+        "id: demo\nparams:\n  prepare:\n    type: flag\n    default: false\n"
+        "run:\n  mode: render\n  command: >-\n"
+        "    printf '%s' \"${prepare}\" > ./results/flag.txt\n"
+    )
+    project = init_project(tmp_path / "project")
+    first = render_template(template, params={"prepare": True}, project=project)
+    launcher = Path(first["outdir"]) / "run.sh"
+    launcher.write_text(launcher.read_text() + "\nprintf edited > ./results/edit.txt\n")
+    edited_text = launcher.read_text()
+    for _ in range(2):
+        run_template(template, project=project)
+        assert launcher.read_text() == edited_text
+        assert (launcher.parent / "results/flag.txt").read_text() == "false"
+        assert (launcher.parent / "results/edit.txt").read_text() == "edited"
+
+
+def test_sensitive_params_and_generated_output_are_not_persisted(tmp_path: Path, capsys) -> None:
+    pack = tmp_path / "pack"
+    template = pack / "templates" / "secret_demo"
+    template.mkdir(parents=True)
+    (template / "linkar_template.yaml").write_text(
+        "id: secret_demo\nparams:\n  token: {type: str, required: true}\nrun: {entry: script.sh}\n"
+    )
+    script = template / "script.sh"
+    script.write_text('#!/bin/bash\nset -e\nprintf "%s\\n" "$TOKEN" generated-password"-value"\n')
+    script.chmod(0o755)
+    (pack / "linkar_usage.yaml").write_text(
+        "templates:\n  secret_demo:\n    sensitive_params: [token]\n    sensitive_output: true\n"
+    )
+    project = init_project(tmp_path / "project")
+    result = run_template(template, params={"token": "private-token-value"}, project=project, verbose=True)
+    terminal = capsys.readouterr().out
+    assert "private-token-value" in terminal and "generated-password-value" in terminal
+    metadata = json.loads(Path(result["meta"]).read_text())
+    assert metadata["params"]["token"] == "[REDACTED]"
+    for path in (project.parent / ".linkar").rglob("*"):
+        if path.is_file():
+            assert b"private-token-value" not in path.read_bytes()
+            assert b"generated-password-value" not in path.read_bytes()
+    assert "private-token-value" not in project.read_text()
+    assert json.loads(Path(result["runtime"]).read_text())["stdout"] == ""
+
+
+def test_rendered_sensitive_params_require_reentry_for_reuse(tmp_path: Path) -> None:
+    from linkar.errors import ParameterResolutionError
+
+    pack = tmp_path / "pack"
+    template = pack / "templates" / "secret_demo"
+    template.mkdir(parents=True)
+    (template / "linkar_template.yaml").write_text(
+        "id: secret_demo\nparams:\n  token: {type: str, required: true}\nrun: {entry: script.sh, mode: render}\n"
+    )
+    script = template / "script.sh"
+    script.write_text('#!/bin/bash\nset -e\nprintf "%s\\n" "$TOKEN"\n')
+    script.chmod(0o755)
+    (pack / "linkar_usage.yaml").write_text("templates:\n  secret_demo:\n    sensitive_params: [token]\n")
+    project = init_project(tmp_path / "project")
+    result = render_template(template, params={"token": "private-token-value"}, project=project)
+    assert json.loads(Path(result["meta"]).read_text())["params"]["token"] == "[REDACTED]"
+    launcher = Path(result["outdir"], "run.sh")
+    assert launcher.stat().st_mode & 0o777 == 0o700
+    assert "private-token-value" not in launcher.read_text()
+    with pytest.raises(ParameterResolutionError, match="Missing required param: token"):
+        run_template(template, project=project)
+
+
+def test_run_command_sensitive_launcher_reads_environment(tmp_path: Path) -> None:
+    template = tmp_path / "pack" / "templates" / "credentials"
+    template.mkdir(parents=True)
+    (template / "linkar_template.yaml").write_text(
+        "id: credentials\nparams:\n  token: {type: str, required: true}\n"
+        "run:\n  command: 'printf \"%s\\n\" \"${param:token}\"'\n"
+    )
+    (template.parents[1] / "linkar_usage.yaml").write_text(
+        "templates:\n  credentials:\n    sensitive_params: [token]\n"
+    )
+    result = render_template(template, params={"token": "private-token-value"}, outdir=tmp_path / "render")
+    launcher = Path(result["outdir"]) / "run.sh"
+    assert "private-token-value" not in launcher.read_text()
+    completed = subprocess.run(
+        ["bash", str(launcher)], cwd=launcher.parent, env={**os.environ, "TOKEN": "manual-value"},
+        capture_output=True, text=True, check=True,
+    )
+    assert completed.stdout.strip() == "manual-value"

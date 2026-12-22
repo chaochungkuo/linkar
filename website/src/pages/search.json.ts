@@ -34,10 +34,10 @@ export async function GET() {
   const entries: SearchItem[] = [
     {
       title: "Linkar documentation",
-      description: "Overview, installation, public interfaces, and the project model.",
+      description: "Follow a file between two scripts and inspect the launcher and recorded input.",
       href: base,
       section: "Start",
-      content: "Linkar documentation installation CLI local API MCP packs projects templates runs collect clean inspect",
+      content: "Linkar quickstart chaining produce_message consume_message binding results_dir installation CLI local API MCP projects render run collect inspect",
     },
     {
       title: "Technical documentation",

@@ -11,6 +11,8 @@ from urllib.parse import parse_qs, unquote
 from wsgiref.simple_server import make_server
 
 from linkar import __version__
+from linkar.runtime.discovery import discover
+from linkar.runtime.project_operations import change_project, project_status
 from linkar.assets import resolve_asset_refs
 from linkar.core import (
     collect_run_outputs,
@@ -38,6 +40,7 @@ from linkar.errors import (
 )
 from linkar.runtime.projects import discover_project, load_project
 from linkar.runtime.shared import normalize_binding_ref, preferred_pack_ref_for_assets, unique_assets
+from linkar.runtime.usage import load_template_usage, redact, redact_params, secret_values
 from linkar.runtime.templates import combined_configured_pack_entries
 
 StartResponse = Callable[[str, list[tuple[str, str]]], object]
@@ -186,12 +189,14 @@ def not_found(start_response: StartResponse) -> list[bytes]:
 
 def preview_resolution(payload: dict) -> dict:
     details = resolve_preview_details(payload)
+    template = details["template"]
+    sensitive = secret_values(template, details["params"])
     return {
-        "template": details["template"].id,
-        "params": details["params"],
-        "param_provenance": details["param_provenance"],
+        "template": template.id,
+        "params": redact_params(template, details["params"]),
+        "param_provenance": redact(details["param_provenance"], sensitive),
         "missing_required": details["missing_required"],
-        "warnings": details["warnings"],
+        "warnings": redact(details["warnings"], sensitive),
         "ready": not details["missing_required"],
     }
 
@@ -255,6 +260,8 @@ def preview_resolution_v1_with_tokens(
     template = details["template"]
     project_obj = details["project"]
     missing_required = details["missing_required"]
+    sensitive = secret_values(template, details["params"])
+    usage = load_template_usage(template)
 
     unresolved_params = []
     for key in missing_required:
@@ -283,6 +290,7 @@ def preview_resolution_v1_with_tokens(
 
     return {
         "template": {
+            **({"usage": usage} if usage is not None else {}),
             "id": template.id,
             "version": template.version,
             "description": template.description,
@@ -308,10 +316,10 @@ def preview_resolution_v1_with_tokens(
             if project_obj is not None
             else None
         ),
-        "resolved_params": details["params"],
-        "param_provenance": details["param_provenance"],
+        "resolved_params": redact_params(template, details["params"]),
+        "param_provenance": redact(details["param_provenance"], sensitive),
         "unresolved_params": unresolved_params,
-        "warnings": details["warnings"],
+        "warnings": redact(details["warnings"], sensitive),
         "expected_outputs": template.outputs,
         "confirmation": {
             "required": not missing_required,
@@ -458,6 +466,11 @@ def v1_routes_document() -> list[dict[str, object]]:
         {"path": "/v1/health", "method": "GET", "kind": "health", "role": "none", "description": "Lightweight health check."},
         {"path": "/v1/schema", "method": "GET", "kind": "schema", "role": "read", "description": "Canonical route and capability document for agents."},
         {"path": "/v1/docs", "method": "GET", "kind": "docs", "role": "read", "description": "Live HTML documentation for the running local API server."},
+        {"path": "/v1/discovery", "method": "GET", "kind": "discovery", "role": "read", "description": "List operator-configured discovery sources."},
+        {"path": "/v1/discovery/{source}", "method": "GET", "kind": "discovery", "role": "read", "description": "Find directories by query with limit 1–100."},
+        {"path": "/v1/projects", "method": "POST", "kind": "project_status", "role": "execute", "description": "Create a project with parent, name and optional adopt paths.", "required": ["parent", "name"], "optional": ["adopt"]},
+        {"path": "/v1/projects/current:adopt", "method": "POST", "kind": "project_status", "role": "execute", "description": "Import a batch of run paths into project.", "required": ["project", "adopt"]},
+        {"path": "/v1/projects/current/status", "method": "GET", "kind": "project_status", "role": "read", "description": "Recorded states and current workspace and metadata availability."},
         {"path": "/v1/projects/current", "method": "GET", "kind": "project", "role": "read", "description": "Summary of the current or selected Linkar project."},
         {"path": "/v1/projects/current/runs", "method": "GET", "kind": "run_collection", "role": "read", "description": "Recorded runs for the current or selected project."},
         {"path": "/v1/projects/current/runs/latest", "method": "GET", "kind": "run_summary", "role": "read", "description": "Newest matching recorded run for a project-scoped run_ref query."},
@@ -689,6 +702,21 @@ def make_app(*, api_tokens: dict[str, set[str]] | None = None) -> WSGIApp:
                     "200 OK",
                     v1_docs_html(identity, auth_enabled=bool(configured_tokens)),
                 )
+
+            if method == "GET" and (raw_path == "/v1/discovery" or raw_path.startswith("/v1/discovery/")):
+                source = raw_path[len("/v1/discovery/"):] or None
+                try:
+                    limit = int(query_value(query, "limit") or "20")
+                except ValueError as exc:
+                    raise ParameterResolutionError("limit must be an integer from 1 to 100") from exc
+                return success_response(start_response, discover(source, query_value(query, "query") or "", limit))
+
+            if method == "GET" and raw_path == "/v1/projects/current/status":
+                return success_response(start_response, project_status(query_value(query, "project")))
+
+            if method == "POST" and raw_path in {"/v1/projects", "/v1/projects/current:adopt"}:
+                result = change_project(load_json_body(environ), create=raw_path == "/v1/projects")
+                return success_response(start_response, result)
 
             if method == "GET" and path == "/templates":
                 templates = list_templates(

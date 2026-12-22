@@ -9,6 +9,7 @@ from linkar.errors import LinkarError, TemplateValidationError
 from linkar.runtime.models import TemplateSpec
 from linkar.runtime.shared import find_pack_spec_path, find_template_spec_path, load_yaml
 from linkar.runtime.templates import load_template
+from linkar.runtime.usage import validate_pack_usage
 from linkar.runtime.compatibility import compatibility_errors
 from linkar import __version__
 
@@ -141,6 +142,7 @@ def validate_pack(ref: str | Path, *, linkar_version: str | None = None) -> dict
                 continue
             templates[template.id] = template
 
+    issues.extend(validate_pack_usage(pack_root, templates))
     pack_data = load_yaml(spec_path)
     issues.extend(_issue("incompatible_pack", "compatibility", message)
                   for message in compatibility_errors(pack_data, linkar_version or __version__))

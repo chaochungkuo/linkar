@@ -15,11 +15,32 @@ scraping.
 
 ## Best order of operations
 
-1. Inspect available templates
-2. Inspect project runs and outputs
-3. Choose or resolve params explicitly
-4. Trigger execution
-5. Read back metadata and outputs from the structured result
+1. List templates and read the selected template's optional `usage` guidance.
+2. Check the current project and recorded outputs. If the project is new,
+   choose the specific run directory to adopt. A shared sequencing run may
+   contain multiple project directories.
+3. Review parameter sources and missing inputs. Binding functions can contact
+   a service or populate a local cache even when resolving parameters.
+4. Choose render or run. For editable workflows review the generated files
+   before executing. Check authorization before submitting exports or deleting data.
+5. Check recorded status and outputs. Collect manual results only after verifying
+   the actual outcome. If a run failed, specify `state="failed"`.
+
+## Project import example
+
+With a trusted directory catalog configured, use `linkar_discover()` over MCP to
+list sources, then `linkar_discover(source="projects", query="study")` to look for
+an existing project. Without a catalog use an explicit path.
+
+For a new project, pass this payload to `linkar_create_project` or `POST /v1/projects`.
+
+```json
+{"parent":"/data/projects","name":"study","adopt":["/data/processed/example/results/output/study"]}
+```
+
+Check the returned paths before rendering. For existing projects use
+`linkar_adopt_run` with `project` and `adopt`. Query `linkar_project_status`
+before retrying an interrupted request. Status reflects the last recorded state.
 
 ## Core helper path
 
@@ -41,7 +62,8 @@ bundle = render_template(
     pack_refs=["./examples/packs/basic"],
     outdir="./simple_echo_bundle",
 )
-collect_run_outputs("./simple_echo_bundle")
+# Only after manual execution succeeds and the results have been checked
+# collect_run_outputs("./simple_echo_bundle")
 ```
 
 This avoids terminal parsing and keeps the semantics aligned with the CLI.
@@ -111,6 +133,9 @@ Recommended local API surface:
 
 - `GET /v1`
 - `GET /v1/schema`
+- `GET /v1/discovery` and `GET /v1/discovery/{source}`
+- `POST /v1/projects` and `POST /v1/projects/current:adopt`
+- `GET /v1/projects/current/status`
 - `GET /v1/projects/current`
 - `GET /v1/projects/current/runs`
 - `GET /v1/templates`
@@ -127,7 +152,7 @@ Recommended local API surface:
 Success responses use:
 
 ```json
-{"ok": true, "data": {...}}
+{"ok": true, "data": {"kind": "project_status", "count": 0, "items": []}}
 ```
 
 Errors use:
@@ -200,7 +225,7 @@ If you are running from a local checkout instead of an installed CLI:
 
 ```bash
 codex mcp add linkar \
-  --env PYTHONPATH=/home/ckuo/github/linkar/src \
+  --env PYTHONPATH=/path/to/linkar/src \
   -- python3 -m linkar.mcp_server
 ```
 
@@ -215,6 +240,7 @@ After restarting the Codex session in VS Code, the agent can use the Linkar MCP 
 
 The MCP tool surface mirrors the same high-value operations:
 
+- `linkar_discover`, `linkar_create_project`, `linkar_adopt_run`, `linkar_project_status`
 - `linkar_list_templates`
 - `linkar_describe_template`
 - `linkar_resolve`

@@ -1,106 +1,70 @@
 ---
-title: Why Linkar exists
-description: "Linkar is for the tension between customization and reuse: turning useful analysis resources into reusable building blocks without making them rigid."
+title: Why use Linkar?
+description: A shared analysis script is only part of a handoff. Your colleague also needs the right inputs, the settings you chose and a way to check the result.
 order: 1
 ---
 
-Linkar starts from a very common data-science problem.
+## A report is due again next month
 
-The name is intentional: Linkar stands for `LINKing All Resources`.
+Your team has a script that makes a report from a directory of tables. Last
+month someone copied the script, changed three paths and ran it on the cluster.
+This month you need a similar report for two new batches.
 
-Useful work already exists in many forms:
+With Linkar, the author describes the script once. Each analyst can then prepare
+a separate directory for each batch, review the inputs and run the script with
+the tools they already use.
 
-- a CLI tool you wrap for one dataset
-- a Python package you call from a small script
-- a notebook that contains the core logic for a recurring task
-- a shell script someone on the team already trusts
+| Question | Where to look |
+| --- | --- |
+| What can I change? | The template's declared parameters and the rendered configuration files |
+| Which command will run? | The generated `run.sh` and any scripts it calls |
+| Which tables will it read? | The resolved paths in the launcher and the parameter sources in `linkar inspect run` |
+| What did the project record? | `project.yaml` and the run metadata in `.linkar/` |
+| Are the recorded folders still there? | `linkar status` in 0.12 or later |
 
-You want to customize these resources for the current analysis. You also want to reuse them next
-time without rebuilding the same glue again.
+## Put the shared decision in the pack
 
-That is the tension Linkar is designed for: keep useful work flexible enough for real projects,
-but structured enough to reuse and connect safely.
+A **template** wraps one job, such as generating tables or building the report.
+A **pack** distributes related templates. Its author can add a **binding** to
+say that the report's input should come from the table generator's recorded
+output. An analyst can still pass a different input explicitly.
 
-## The problem Linkar tries to solve
+The [two-script quickstart](../../tutorials/getting-started/) demonstrates this
+with one line of text. The same rule works for a directory containing thousands
+of files. The binding selects a path. You decide when to run each job.
 
-Without a shared structure, customization and reuse fight each other:
+## Keep the review step
 
-- parameters stay implicit
-- outputs stay informal
-- custom path rewiring gets repeated by hand
-- downstream chaining becomes brittle
-- the same transformation logic gets copied from one run to the next
+Use `linkar render` when someone needs to check settings before committing hours
+of compute time. The analyst can edit local configuration, submit the launcher
+through an existing scheduler and collect the results once the job finishes.
+Use `linkar run` when you want Linkar to execute a task directly.
 
-That is especially painful when one analysis step feeds another. People end up manually changing
-params, paths, and defaults again and again. It is slow and easy to get wrong.
+The distinction matters for shared infrastructure. For example, a sequencing
+facility can process one instrument run, then create a separate project for
+each group using its own output directory. With the facility's pack configured,
+an analyst might use the following commands.
 
-## What Linkar provides
+```bash
+linkar project init --name study --adopt /data/fastq/RUN/results/output/STUDY
+cd study
+linkar render nfcore_3mrnaseq --agendo-id REQUEST_ID
+```
 
-Linkar is the core runtime.
+The [IZKF Pack](https://github.com/IZKF-Genomics/izkf_pack) supplies those
+facility-specific settings and lookups. The analyst can check the sample sheet
+before launching Nextflow. A new project can adopt the processed data without
+repeating the original sequencing work.
 
-It gives you:
+## Know what the record proves
 
-- a human CLI for daily use
-- a local API and MCP interface for machines
-- explicit input and output contracts
-- readable run artifacts on disk
-- a reusable place to define chaining and customization logic
+A project records the work you performed. A path can later change, a manual edit
+can affect the result and an external job can fail. Check the actual outputs
+before recording success. For important small inputs, a template author can
+request [a staged copy](../params-bindings-and-resolution/) with a checksum.
+For a handoff, keep the required data, tool versions and environment alongside
+the [project history](../project-runs-and-metadata/).
 
-The key unit is not a whole workflow. It is the reusable analysis resource.
-
-## The core idea
-
-A Linkar pack captures two things:
-
-### Templates
-
-Templates are standalone functional units.
-
-They define:
-
-- input params
-- output params
-- the files, scripts, helpers, and environment config needed to run
-- local test scripts so the template can be tested on its own
-
-Each template should remain understandable and testable without depending on another template.
-
-### Bindings
-
-Bindings define how templates connect.
-
-They let you encode:
-
-- how outputs from template A become inputs to template B
-- custom resolution logic
-- repeated transformations or conventions the user should not redo manually
-
-Once this logic is written once, it becomes reusable instead of living in ad hoc notes or shell
-history.
-
-## Why this matters
-
-This model gives Linkar a very specific role:
-
-- reusable enough to share
-- flexible enough to customize locally
-- explicit enough to chain safely
-- structured enough for both humans and machines
-
-Linkar is not trying to replace every workflow system. It is trying to make reusable analysis work
-practical before you need a workflow platform.
-
-## Why it stays intentionally scoped
-
-Linkar works best when it stays focused on:
-
-- reusable templates
-- reusable bindings
-- readable local projects
-- a short CLI for people
-- a structured API for machines
-
-It should not drift into a general DAG language, scheduler, or hidden database.
-
-That narrow scope is part of the product identity. Linkar is the layer that links reusable
-resources together while keeping them understandable.
+If one command already meets your needs, run it directly. Linkar earns its place
+when you keep repeating the setup or explaining it to another person. Your
+existing pipeline or scheduler still handles dependencies and compute resources.

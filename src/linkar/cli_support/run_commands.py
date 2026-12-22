@@ -72,7 +72,7 @@ def template_command_callback(
         run_pack_refs = None
         effective_verbose = verbose or (action == "run" and template_spec.run_verbose_by_default)
         notify_project_pack_updates(project, ui)
-        if effective_verbose and action == "run":
+        if effective_verbose and action == "run" and output_format == "rich":
             result = execute_with_optional_prompts(
                 run_template_ref,
                 params=params,
@@ -82,6 +82,7 @@ def template_command_callback(
                 binding_ref=binding,
                 prompt_missing=prompt_missing,
                 action=action,
+                stream_output=output_format == "rich",
                     verbose=True,
                     refresh=refresh,
                 )
@@ -96,6 +97,7 @@ def template_command_callback(
                     binding_ref=binding,
                     prompt_missing=prompt_missing,
                     action=action,
+                    stream_output=output_format == "rich",
                     refresh=refresh,
                 )
         if output_format != "rich":
@@ -241,7 +243,7 @@ def generic_run_callback(bound_template: str | None = None, *, action: str = "ru
             )
         )
         notify_project_pack_updates(project, ui)
-        if effective_verbose and action == "run":
+        if effective_verbose and action == "run" and output_format == "rich":
             result = execute_with_optional_prompts(
                 template_ref,
                 params=params_from_pairs(param),
@@ -251,6 +253,7 @@ def generic_run_callback(bound_template: str | None = None, *, action: str = "ru
                 binding_ref=binding,
                 prompt_missing=prompt_missing,
                 action=action,
+                stream_output=output_format == "rich",
                 verbose=True,
                 refresh=refresh,
             )
@@ -265,6 +268,7 @@ def generic_run_callback(bound_template: str | None = None, *, action: str = "ru
                     binding_ref=binding,
                     prompt_missing=prompt_missing,
                     action=action,
+                    stream_output=output_format == "rich",
                     refresh=refresh,
                 )
         if output_format != "rich":

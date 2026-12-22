@@ -178,3 +178,48 @@ def test_validate_pack_checks_binding_function_source(
         assert report["valid"] is True
     else:
         assert expected_code in {error["code"] for error in report["errors"]}
+
+
+def test_pack_usage_is_discoverable_and_validated(tmp_path: Path) -> None:
+    from linkar.runtime.templates import describe_template, list_templates
+
+    write_template(tmp_path, "upload", "upload", params={"token": {"type": "str"}, "confirm": {"type": "bool"}})
+    (tmp_path / "linkar_pack.yaml").write_text("templates: {}\n")
+    usage = {
+        "recommended_action": "render",
+        "requires_project": True,
+        "review_files": ["run.sh", "results/spec.json"],
+        "effects": ["Uploads files"],
+        "sensitive_params": ["token"],
+        "examples": [{"params": {"confirm": False}}],
+    }
+    path = tmp_path / "linkar_usage.yaml"
+    path.write_text(yaml.safe_dump({"templates": {"upload": usage}}))
+    assert validate_pack(tmp_path)["valid"]
+    assert describe_template(tmp_path / "templates" / "upload")["usage"] == usage
+    assert list_templates(pack_refs=str(tmp_path))[0]["usage"] == usage
+
+    for change in (
+        {"review_files": ["../outside"]},
+        {"review_files": ["C:\\outside"]},
+        {"sensitive_params": ["unknown"]},
+        {"examples": [{"params": {"token": "private"}}]},
+        {"examples": [{"params": {"confirm": "maybe"}}]},
+        {"recommended_action": "delete"},
+        {"requires_project": "true"},
+    ):
+        path.write_text(yaml.safe_dump({"templates": {"upload": {**usage, **change}}}))
+        assert not validate_pack(tmp_path)["valid"]
+    path.write_text(yaml.safe_dump({"templates": {"unknown": usage}}))
+    assert not validate_pack(tmp_path)["valid"]
+
+
+def test_sensitive_diagnostic_log_redacts_across_reads(tmp_path: Path) -> None:
+    from linkar.runtime.process_output import BoundedLog
+
+    log = BoundedLog(tmp_path / "log", ["long-secret", "secret"])
+    for chunk in (b"begin long-", b"secret then se", b"cret end"):
+        log.append(chunk)
+    log.finish()
+    assert (tmp_path / "log").read_text() == "begin [REDACTED] then [REDACTED] end"
+    assert log.total == len(b"begin long-secret then secret end")

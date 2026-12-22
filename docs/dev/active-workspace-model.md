@@ -1,6 +1,10 @@
 # Active Workspace Model
 
-This document plans the next project UX change for Linkar.
+This proposal is not the 0.12 CLI contract. Existing users can keep multiple
+explicit `--outdir` workspaces for the same template, including split batches.
+Rendering still requires an empty or absent directory. The proposed replacement
+rules and flags below are not implemented. See [project automation](project-automation.md)
+for current status, discovery and adoption behavior.
 
 ## Motivation
 

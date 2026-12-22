@@ -60,6 +60,11 @@ Use `flag` for an opt-in CLI switch with a fixed `false` default. Users enable i
 the option name, such as `--prepare`; unlike `bool`, it does not take a `true` or `false` value.
 Flags are one-shot actions and return to `false` on the next run when omitted.
 
+For `path` and `list[path]`, declare `stage: copy` when a rendered bundle must contain an auditable
+input snapshot, such as a samplesheet or configuration file. Declare `stage: reference` for large
+data that should remain at its original location. Copied inputs retain their original basename and
+are referenced by a relative path from the rendered launcher.
+
 ## Declared outputs
 
 Outputs are how Linkar records what a template produced.
@@ -231,3 +236,30 @@ linkar collect /path/to/rendered_dir
 
 That updates the run's registered metadata JSON and, when the rendered artifact belongs to a project, also updates
 its recorded outputs in `project.yaml`.
+
+## Optional agent usage guidance
+
+A pack can include `linkar_usage.yaml` alongside `linkar_pack.yaml`. Describe and list responses expose the corresponding template's guidance as `usage` when present. The file is optional, and `linkar pack validate` checks its structure and template references.
+
+```yaml
+templates:
+  upload:
+    recommended_action: render
+    requires_project: true
+    review_files:
+      - run.sh
+      - results/upload_spec.json
+    effects:
+      - Uploads files to an external service
+    sensitive_params:
+      - token
+    examples:
+      - params:
+          dry_run: true
+```
+
+All fields within a template entry are optional. `recommended_action` suggests `render` or `run`. `requires_project` is a boolean, `review_files` names paths relative to a rendered run directory, and `effects` describes possible changes. `sensitive_params` lists declared parameters whose values should be treated as credentials. Examples are partial parameter mappings and must omit sensitive parameters. These fields describe intended use and do not by themselves enforce execution policy. Template authors should avoid embedding credentials in defaults, source code, or outputs.
+
+Set `sensitive_output: true` for templates that may print generated credentials or other sensitive information. Linkar suppresses captured stdout and stderr in runtime metadata and durable logs for such templates. Verbose human terminal execution can still display output. The JSON/YAML CLI, local API, MCP, and machine execution do not stream sensitive terminal output.
+
+For declared sensitive parameters, Linkar masks resolved parameter records and literal values in captured diagnostics. Rendered launch scripts reference environment variables for supplied sensitive values. To execute a rendered bundle manually, set the corresponding uppercase environment variable before launching the script. A follow-up Linkar run that would reuse redacted metadata requires the sensitive parameter again. These protections apply to new Linkar records. Template-generated files and service payloads are controlled by the template itself.

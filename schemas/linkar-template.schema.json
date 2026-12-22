@@ -51,6 +51,10 @@
           "default": {},
           "description": {
             "type": "string"
+          },
+          "stage": {
+            "type": "string",
+            "enum": ["copy", "reference"]
           }
         }
       }

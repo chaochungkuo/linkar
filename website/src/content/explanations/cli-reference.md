@@ -303,3 +303,30 @@ linkar config author clear</code></pre>
 
 Use `linkar templates` before `run` or `render` when you want to verify which pack and template id
 will be visible from the current project context.
+
+## Check recorded project state
+
+Run `linkar status` inside a project or pass `--project PATH`. Use
+`--format json` or `--format yaml` to get each instance's recorded state,
+path, adoption flag and separate workspace and metadata availability checks.
+A manual execution becomes visible after collection. This command does not
+poll running jobs or change project files.
+
+## Find existing directories
+
+`linkar discover` lists the sources configured by the service operator. A disabled
+catalog is the default. To use a reviewed provider in a shell, set
+`LINKAR_DISCOVERY_PROVIDER` to the absolute path of its Python script.
+
+```bash
+export LINKAR_DISCOVERY_PROVIDER=/opt/my-pack/discovery/linkar_catalog.py
+linkar discover
+linkar discover projects --query study --limit 5 --format json
+```
+
+Source names depend on the provider. Queries return names, paths and modification
+times. Treat matches as candidates and check the intended project before adoption.
+
+Template tests still execute from the template source directory. Linkar stores
+test logs under `.linkar/logs/` in each test workspace alongside its runtime
+record. A shared pack checkout does not need to hold these logs.

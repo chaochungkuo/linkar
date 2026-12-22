@@ -19,6 +19,7 @@ from linkar.runtime.bindings import resolve_params_detailed_with_warnings
 from linkar.runtime.runs import collect_outputs_from_declared, write_render_script
 from linkar.runtime.shared import atomic_write_text, env_key, format_env_value, utc_now, write_json
 from linkar.runtime.templates import load_template
+from linkar.runtime.usage import redact, redact_params, sensitive_values, sensitive_names, sensitive_output
 from linkar.runtime.process_output import BoundedLog
 from .request import MachineError, bundle_hashes, canonical_hash, copy_tree, read_regular_json, read_regular_text, sha256, verify_revision
 
@@ -130,7 +131,11 @@ def prepare(document: dict[str, Any]) -> dict[str, Any]:
         if set(document["params"]) - set(template.params):
             raise MachineError("invalid_request", "Unknown template parameters")
         resolved, _provenance, _ = resolve_params_detailed_with_warnings(template, cli_params=document["params"])
-        write_json(root(document) / "request.json", document)
+        sensitive = sensitive_names(template)
+        if any(item["param"] in sensitive for item in document.get("frozen_inputs", [])):
+            raise MachineError("invalid_request", "Sensitive parameters cannot be frozen inputs")
+        safe_params = redact_params(template, resolved)
+        write_json(root(document) / "request.json", {**document, "params": redact_params(template, document["params"])})
         transition(document, "preparing", started_at=None, finished_at=None, success=None)
         workspace = Path(document["workspace"])
         copy_tree(template.root, workspace)
@@ -152,10 +157,14 @@ def prepare(document: dict[str, Any]) -> dict[str, Any]:
             frozen.append({"path": str(target), "sha256": item["sha256"], "param": key})
         # Snapshot helper files as well as the template. Machine mode does not
         # resolve mutable global packs or execute binding functions.
+        discard_output = sensitive_output(template)
         template = replace(template, pack_root=root(document) / "pack")
         launcher = write_render_script(workspace / "run.sh", template, resolved,
-                                       document["execution_id"], None, workspace)
-        prepared = {"params": resolved, "frozen_inputs": frozen,
+                                       document["execution_id"], None, workspace, sensitive=sensitive)
+        if sensitive:
+            launcher.chmod(0o700)
+        prepared_params = {**resolved, **{key: safe_params[key] for key in sensitive if key in safe_params}}
+        prepared = {"params": prepared_params, "sensitive_params": sorted(sensitive), "sensitive_output": discard_output, "frozen_inputs": frozen,
                     "command": ["bash", str(launcher)], "outputs": template.outputs,
                     "cleanup": template.cleanup, "template_version": template.version,
                     "bundle": bundle_hashes(workspace)}
@@ -164,7 +173,7 @@ def prepare(document: dict[str, Any]) -> dict[str, Any]:
             "template": template.id, "instance_id": document["execution_id"],
             "machine_execution": True, "state": "prepared", "workspace": ".",
             "cleanup": template.cleanup, "declared_outputs": template.outputs,
-            "run_mode": "machine", "params": resolved})
+            "run_mode": "machine", "params": prepared_params})
         return transition(document, "prepared", prepared_sha256=sha256(root(document) / "prepared.json"))
 
 
@@ -208,11 +217,20 @@ def execute(document: dict[str, Any]) -> dict[str, Any]:
         for item in prepared["frozen_inputs"]:
             if sha256(Path(item["path"])) != item["sha256"]:
                 raise MachineError("input_changed", "Prepared input checksum differs")
+        execution_params = dict(prepared["params"])
+        secrets = []
+        if prepared.get("sensitive_params"):
+            template = load_template(workspace)
+            resolved, _, _ = resolve_params_detailed_with_warnings(template, cli_params=document["params"])
+            for key in prepared["sensitive_params"]:
+                if key in resolved:
+                    execution_params[key] = resolved[key]
+            secrets = sensitive_values(set(prepared["sensitive_params"]), resolved)
         environment = os.environ.copy()
         for key in list(environment):
             if key.startswith("LINKAR_"):
                 environment.pop(key)
-        environment.update({env_key(key): format_env_value(value) for key, value in prepared["params"].items()})
+        environment.update({env_key(key): format_env_value(value) for key, value in execution_params.items()})
         environment.update({"LINKAR_EXECUTION_ID": document["execution_id"],
                             "LINKAR_EVENT_FILE": str(root(document) / "template_events.jsonl"),
                             "LINKAR_PACK_ROOT": str(root(document) / "pack")})
@@ -242,7 +260,7 @@ def execute(document: dict[str, Any]) -> dict[str, Any]:
             if received:
                 terminate(received[-1][0], None)
             transition(document, "running", pid=process.pid)
-            logs = [BoundedLog(root(document) / name) for name in ("stdout.log", "stderr.log")]
+            logs = [BoundedLog(root(document) / name, secrets, discard=prepared.get("sensitive_output", False)) for name in ("stdout.log", "stderr.log")]
             threads = [threading.Thread(target=log.pump, args=(stream,), daemon=True)
                        for log, stream in zip(logs, (process.stdout, process.stderr))]
             for thread in threads:
@@ -292,6 +310,7 @@ def execute(document: dict[str, Any]) -> dict[str, Any]:
                                   finished_at=now())
             meta_path = workspace / ".linkar" / "meta.json"
             metadata = load_json(meta_path)
+            outputs = redact(outputs, secrets)
             metadata.update({"state": "completed", "outputs": outputs})
             write_json(meta_path, metadata)
             write_json(root(document) / "outputs.json", outputs)
