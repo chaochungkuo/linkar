@@ -135,15 +135,16 @@ __EDIT_ME_GENOME__
 That placeholder should also be enforced in the rendered script so execution fails clearly until it
 is replaced.
 
-## File localization during render
+## File localization
 
 When a bound `path` or `list[path]` value points to an external file, `linkar render ...` copies it
 into the rendered directory and rewrites the resolved value to the local copy. Templates can make
 the same behavior explicit for any parameter source with `stage: copy`; use `stage: reference` for
-large files that must remain external.
+large files that must remain external. Explicit `stage: copy` also takes effect when a template is
+executed directly with `linkar run`.
 
 Staged-file provenance records the original path, snapshot path, size, and SHA-256 at render time.
-When `linkar collect` runs, Linkar records the current SHA-256 and whether the local snapshot was
+When `linkar run` executes a bundle or `linkar collect` runs, Linkar records the current SHA-256 and whether the local snapshot was
 manually edited after render. This makes editing a staged samplesheet an auditable workflow rather
 than an invisible mutation of the source file.
 

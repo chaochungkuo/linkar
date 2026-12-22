@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from linkar.errors import ExecutionError, TemplateValidationError
+from linkar.errors import ExecutionError, ProjectValidationError, TemplateValidationError
 from linkar.runtime.config import save_global_config
 from linkar.runtime.config import load_global_config
 from linkar.runtime.projects import init_project, load_project
@@ -34,6 +34,7 @@ from linkar.runtime.runs import (
     should_use_pty_for_verbose_output,
     stage_runtime_bundle,
     run_template,
+    remove_project_run,
 )
 from linkar.runtime.templates import load_template
 
@@ -1533,3 +1534,83 @@ def test_render_template_checks_required_tools_before_creating_output_dir(
         render_template(template_dir, outdir=outdir)
 
     assert not outdir.exists()
+
+
+def test_next_instance_id_reserves_existing_records_and_orphan_directories(tmp_path: Path) -> None:
+    project = load_project(init_project(tmp_path / "project"))
+    project.data["templates"] = [{"id": "demo", "instance_id": "demo_006"}]
+    state_dir = project.root / ".linkar"
+    (state_dir / "runs" / "demo_008").mkdir(parents=True)
+    (state_dir / "runtime").mkdir(exist_ok=True)
+    (state_dir / "runtime" / "demo_010.json").write_text("{}")
+    assert next_instance_id("demo", project) == "demo_011"
+
+
+def test_project_alias_does_not_replace_an_ordinary_file(tmp_path: Path) -> None:
+    history = tmp_path / "history"
+    history.mkdir()
+    alias = tmp_path / "demo"
+    alias.write_text("important")
+    with pytest.raises(ProjectValidationError, match="already exists"):
+        sync_project_alias(history, alias)
+    assert alias.read_text() == "important"
+
+
+@pytest.mark.parametrize("adopted", [False, True])
+def test_remove_run_with_protected_history_preserves_records(tmp_path: Path, adopted: bool) -> None:
+    project = load_project(init_project(tmp_path / "project"))
+    history = tmp_path / "shared"
+    history.mkdir()
+    (history / "important").write_text("data")
+    project.data["templates"] = [
+        {"id": "demo", "instance_id": "demo_001", "path": str(history), "adopted": adopted}
+    ]
+    if not adopted:
+        project.data["templates"].append(
+            {"id": "demo", "instance_id": "demo_002", "path": str(history)}
+        )
+    save_yaml(project.root / "project.yaml", project.data)
+    with pytest.raises(ProjectValidationError, match="Cannot delete run files"):
+        remove_project_run("demo_001", project=project, delete_files=True)
+    assert (history / "important").read_text() == "data"
+    assert load_project(project.root).data["templates"][0]["instance_id"] == "demo_001"
+
+
+def test_run_stage_copy_tracks_execution_snapshot(tmp_path: Path) -> None:
+    template = make_template(
+        tmp_path, "stage_demo", '#!/usr/bin/env bash\ncat "$SAMPLESHEET" > results/copy.txt\n'
+    )
+    spec = template / "linkar_template.yaml"
+    spec.write_text(spec.read_text().replace(
+        "  name:\n    type: str\n    required: true",
+        "  samplesheet:\n    type: path\n    required: true\n    stage: copy",
+    ))
+    source = tmp_path / "input.txt"
+    source.write_text("source")
+    result = run_template(template, params={"samplesheet": str(source)}, outdir=tmp_path / "out")
+    outdir = Path(result["history_outdir"])
+    assert (outdir / "results/copy.txt").read_text() == "source"
+    meta = json.loads(Path(result["meta"]).read_text())
+    record = meta["param_provenance"]["samplesheet"]["staged_file"]
+    assert record["execution_sha256"] == record["render_sha256"]
+    assert record["snapshot_path"] == "./input.txt"
+
+
+def test_reused_command_launcher_preserves_edits_and_resets_flags(tmp_path: Path) -> None:
+    template = tmp_path / "demo"
+    template.mkdir()
+    (template / "linkar_template.yaml").write_text(
+        "id: demo\nparams:\n  prepare:\n    type: flag\n    default: false\n"
+        "run:\n  mode: render\n  command: >-\n"
+        "    printf '%s' \"${prepare}\" > ./results/flag.txt\n"
+    )
+    project = init_project(tmp_path / "project")
+    first = render_template(template, params={"prepare": True}, project=project)
+    launcher = Path(first["outdir"]) / "run.sh"
+    launcher.write_text(launcher.read_text() + "\nprintf edited > ./results/edit.txt\n")
+    edited_text = launcher.read_text()
+    for _ in range(2):
+        run_template(template, project=project)
+        assert launcher.read_text() == edited_text
+        assert (launcher.parent / "results/flag.txt").read_text() == "false"
+        assert (launcher.parent / "results/edit.txt").read_text() == "edited"

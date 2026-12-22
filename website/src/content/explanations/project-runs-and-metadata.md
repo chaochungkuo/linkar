@@ -212,11 +212,13 @@ Behavior:
 - accepts a unique template id if it is unambiguous in the project
 - accepts a run path or meta path
 - `project latest` returns the newest matching recorded run for a template id, visible path, instance id, or meta path
-- `--delete-files` also removes the recorded run directory from disk
+- `--delete-files` removes the recorded run directory from disk when it is safe to do so. Shared or adopted run data is protected, and Linkar leaves the entry in the project if deletion is blocked.
 - `project prune` keeps the newest run per visible path and, by default, deletes orphaned historical run directories for the pruned entries
 - `project prune --keep N` retains the newest `N` runs per visible path
 - `project prune --keep-files` cleans `project.yaml` without deleting directories
 - `project prune --dry-run` previews the cleanup before applying it
+- Pruning preserves directories shared with retained runs and adopted run directories.
+- New instances use the next identifier above the existing project entries and on-disk run, metadata, and runtime records.
 
 When you rerun a render-mode template in place and older duplicate-path history still exists,
 Linkar keeps the current visible run active and prints a warning suggesting `linkar project prune`.

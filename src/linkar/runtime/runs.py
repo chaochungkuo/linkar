@@ -54,11 +54,18 @@ def next_instance_id(template_id: str, project: Project | None = None) -> str:
         stamp = utc_now().strftime("%Y%m%d_%H%M%S_%f")
         return f"{template_id}_{stamp}"
 
-    matches = 0
-    for item in project.data.get("templates", []):
-        if item.get("id") == template_id:
-            matches += 1
-    return f"{template_id}_{matches + 1:03d}"
+    pattern = re.compile(rf"{re.escape(template_id)}_(\d+)$")
+    reserved_ids = [str(item.get("instance_id", "")) for item in project.data.get("templates", [])]
+    for folder, suffix in (("runs", ""), ("meta", ".json"), ("runtime", ".json")):
+        state_dir = project.root / ".linkar" / folder
+        if state_dir.is_dir():
+            reserved_ids.extend(
+                path.name.removesuffix(suffix)
+                for path in state_dir.iterdir()
+                if path.name.endswith(suffix)
+            )
+    numbers = [int(match.group(1)) for name in reserved_ids if (match := pattern.fullmatch(name))]
+    return f"{template_id}_{max(numbers, default=0) + 1:03d}"
 
 
 def infer_default_binding_ref(
@@ -606,12 +613,16 @@ def localize_render_params(
     resolved_params: dict[str, Any],
     param_provenance: dict[str, dict[str, Any]],
     output_dir: Path,
+    *,
+    include_bound_files: bool = True,
 ) -> dict[str, Any]:
     localized = dict(resolved_params)
     for key, spec in template.params.items():
-        provenance = param_provenance.get(key) or {}
+        provenance = param_provenance.setdefault(key, {})
         stage = (spec or {}).get("stage")
-        if stage == "reference" or (stage != "copy" and provenance.get("source") != "binding"):
+        if stage == "reference" or (
+            stage != "copy" and (not include_bound_files or provenance.get("source") != "binding")
+        ):
             continue
         param_type = (spec or {}).get("type", "str")
         value = localized.get(key)
@@ -715,8 +726,14 @@ def runtime_path_for_meta(meta_path: Path) -> Path:
     return meta_path.with_name("runtime.json")
 
 
-def can_reuse_render_bundle(output_dir: Path, meta_path: Path | None) -> bool:
-    return (output_dir / "run.sh").exists() and meta_path is not None and meta_path.exists()
+def can_reuse_render_bundle(
+    output_dir: Path, meta_path: Path | None, template: TemplateSpec
+) -> bool:
+    if not (output_dir / "run.sh").is_file() or meta_path is None or not meta_path.is_file():
+        return False
+    metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+    pack = metadata.get("pack") or {}
+    return metadata.get("template") == template.id and pack.get("ref") == template.pack_ref
 
 
 def ensure_render_outdir_is_empty(output_dir: Path) -> None:
@@ -791,6 +808,7 @@ def prepare_template_execution(
     Path,
     dict[str, Any] | None,
     dict[str, str],
+    bool,
 ]:
     if isinstance(project, (str, Path)):
         project_obj = load_project(project)
@@ -837,7 +855,7 @@ def prepare_template_execution(
         candidate_output_dir = determine_render_outdir(template, project_obj, None, "preview")
         candidate_meta_path = project_meta_for_workspace(project_obj, candidate_output_dir)
         if (
-            can_reuse_render_bundle(candidate_output_dir, candidate_meta_path)
+            can_reuse_render_bundle(candidate_output_dir, candidate_meta_path, template)
             and not refresh
             and not params
             and binding_ref is None
@@ -900,6 +918,7 @@ def prepare_template_execution(
             linkar_dir,
             outdir_provenance,
             env,
+            True,
         )
 
     resolved_params, param_provenance, warnings = resolve_params_detailed_with_warnings(
@@ -942,6 +961,8 @@ def prepare_template_execution(
     if display_dir is None:
         display_dir = output_dir
 
+    if output_dir != display_dir:
+        ensure_project_alias_available(display_dir)
     ensure_required_tools_available(template)
     if action == "render":
         ensure_render_outdir_is_empty(output_dir)
@@ -963,6 +984,12 @@ def prepare_template_execution(
     except OSError as exc:
         raise ExecutionError(f"Cannot create Linkar metadata directory {linkar_dir}: {exc}") from exc
 
+    stage_runtime_bundle(template, output_dir, include_template_spec=include_template_spec)
+    if action == "run":
+        resolved_params = localize_render_params(
+            template, resolved_params, param_provenance, output_dir, include_bound_files=False
+        )
+
     env = template_execution_environment()
     for key, value in resolved_params.items():
         env[env_key(key)] = format_env_value(value)
@@ -974,8 +1001,6 @@ def prepare_template_execution(
         env["LINKAR_PACK_ROOT"] = str(template.pack_root)
     if project_obj is not None:
         env["LINKAR_PROJECT_DIR"] = str(project_obj.root)
-
-    stage_runtime_bundle(template, output_dir, include_template_spec=include_template_spec)
 
     return (
         project_obj,
@@ -990,6 +1015,7 @@ def prepare_template_execution(
         linkar_dir,
         outdir_provenance,
         env,
+        False,
     )
 
 
@@ -1030,6 +1056,27 @@ def build_run_command(
     if template.run_entry is None:
         raise ExecutionError(f"Template '{template.id}' is missing a runnable entrypoint")
     return [str((output_dir / template.run_entry).resolve())]
+
+
+def reused_bundle_command(template: TemplateSpec, output_dir: Path) -> list[str]:
+    launcher = output_dir / "run.sh"
+    original = launcher.read_text(encoding="utf-8")
+    script = original
+    for key, spec in template.params.items():
+        if spec.get("type") != "flag":
+            continue
+        # Older launchers hardcode one-shot flags. Reset generated assignments
+        # for execution while preserving the original file.
+        for assignment in (f"export {env_key(key)}", key):
+            script = re.sub(
+                rf"(?m)^{re.escape(assignment)}=true$",
+                f"{assignment}=false",
+                script,
+                count=1,
+            )
+    if script != original:
+        return ["bash", "-c", script, str(launcher)]
+    return [str(launcher)]
 
 
 def execute_subprocess(
@@ -1322,14 +1369,17 @@ def adopt_run_into_project(
     return entry
 
 
+def ensure_project_alias_available(alias_dir: Path) -> None:
+    if alias_dir.exists() and not alias_dir.is_symlink():
+        raise ProjectValidationError(
+            f"Cannot create project alias at {alias_dir}: path already exists and is not a symlink"
+        )
+
+
 def sync_project_alias(output_dir: Path, alias_dir: Path) -> None:
-    if alias_dir.exists() or alias_dir.is_symlink():
-        if alias_dir.is_symlink() or alias_dir.is_file():
-            alias_dir.unlink()
-        else:
-            raise ProjectValidationError(
-                f"Cannot create project alias at {alias_dir}: path already exists and is not a symlink"
-            )
+    ensure_project_alias_available(alias_dir)
+    if alias_dir.is_symlink():
+        alias_dir.unlink()
     alias_dir.symlink_to(output_dir, target_is_directory=True)
 
 
@@ -1498,6 +1548,23 @@ def _stale_duplicate_path_runs(
     return duplicates
 
 
+def history_deletion_blocker(
+    project: Project, entry: dict[str, Any], retained: list[dict[str, Any]]
+) -> str | None:
+    history = _entry_history_path(project.root, entry)
+    if history is None:
+        return "Run does not record a removable history path"
+    if entry.get("adopted"):
+        return "Adopted run data is managed outside this project's run history"
+    if history == project.root or history in project.root.parents:
+        return "History path contains the project"
+    for other in retained:
+        for path in (_entry_history_path(project.root, other), _entry_visible_path(project.root, other)):
+            if path is not None and (path == history or history in path.parents or path in history.parents):
+                return "History path overlaps a retained run"
+    return None
+
+
 def prune_project_runs(
     *,
     project: str | Path | Project | None = None,
@@ -1552,20 +1619,12 @@ def prune_project_runs(
     kept_templates = [entry for index, entry in enumerate(templates) if index not in prune_indices]
     removed_entries = [dict(templates[index]) for index in sorted(prune_indices)]
 
-    protected_paths: set[str] = set()
-    for entry in kept_templates:
-        for resolved in (
-            _entry_history_path(project_obj.root, entry),
-            _entry_visible_path(project_obj.root, entry),
-        ):
-            if resolved is not None:
-                protected_paths.add(str(resolved))
-
     deleted_paths: list[str] = []
     skipped_paths: list[str] = []
     missing_paths: list[str] = []
     seen_history_paths: set[str] = set()
 
+    protected_entries = kept_templates + [entry for entry in removed_entries if entry.get("adopted")]
     for entry in removed_entries:
         history_path = _entry_history_path(project_obj.root, entry)
         if history_path is None:
@@ -1574,7 +1633,7 @@ def prune_project_runs(
         if history_path_str in seen_history_paths:
             continue
         seen_history_paths.add(history_path_str)
-        if history_path_str in protected_paths:
+        if history_deletion_blocker(project_obj, entry, protected_entries):
             skipped_paths.append(history_path_str)
             continue
         if not delete_files:
@@ -1641,10 +1700,10 @@ def remove_project_run(
     if removed is None:
         raise ProjectValidationError(f"Run not found in project: {run_ref}")
 
-    project_obj.data["templates"] = kept
-    save_yaml(project_obj.root / "project.yaml", project_obj.data)
-
     if delete_files:
+        blocker = history_deletion_blocker(project_obj, removed, kept)
+        if blocker:
+            raise ProjectValidationError(f"Cannot delete run files: {blocker}. Remove the run without --delete-files to detach it.")
         history_path_str = removed.get("_history_path_resolved")
         if not isinstance(history_path_str, str) or not history_path_str:
             raise ProjectValidationError(f"Run '{removed.get('instance_id')}' does not record a removable history path")
@@ -1654,6 +1713,9 @@ def remove_project_run(
                 history_path.unlink()
             else:
                 shutil.rmtree(history_path)
+
+    project_obj.data["templates"] = kept
+    save_yaml(project_obj.root / "project.yaml", project_obj.data)
 
     return {
         "id": removed.get("id"),
@@ -1999,6 +2061,7 @@ def run_template(
         linkar_dir,
         outdir_provenance,
         env,
+        reused_bundle,
     ) = prepare_template_execution(
         template_ref,
         params,
@@ -2034,13 +2097,19 @@ def run_template(
                 }
             )
 
-    command = build_run_command(template, output_dir, resolved_params, instance_id, project_obj)
+    if reused_bundle:
+        command = [str(output_dir / "run.sh")]
+        execution_command = reused_bundle_command(template, output_dir)
+    else:
+        command = build_run_command(template, output_dir, resolved_params, instance_id, project_obj)
+        execution_command = command
+    refresh_staged_file_provenance({"param_provenance": param_provenance}, output_dir)
     write_json(runtime_path, {"command": command, "cwd": str(output_dir),
                               "state": "running", "success": None, "returncode": None,
                               "started_at": utc_now().isoformat(), "finished_at": None})
     try:
         completed, started_at, finished_at = execute_subprocess(
-            command, cwd=output_dir, env=env, verbose=verbose,
+            execution_command, cwd=output_dir, env=env, verbose=verbose,
         )
     except BaseException:
         # A caller interruption does not prove that every child process exited.
@@ -2163,6 +2232,7 @@ def render_template(
         linkar_dir,
         outdir_provenance,
         _env,
+        _reused_bundle,
     ) = prepare_template_execution(
         template_ref,
         params,
