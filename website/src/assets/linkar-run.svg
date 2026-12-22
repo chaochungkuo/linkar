@@ -1,0 +1,50 @@
+<svg class="linkar-map" xmlns="http://www.w3.org/2000/svg" width="1000" height="340" viewBox="0 0 1000 340" role="img" aria-labelledby="title desc">
+  <title id="title">From a shared script to a recorded result</title>
+  <desc id="desc">Linkar renders the fastq_stats template with sample.fastq into an editable directory. Bash produces a two-read summary. Linkar collect updates the local project index.</desc>
+  <defs>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="1" fill="#39616b" opacity=".52"/></pattern>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 6 3 0 6" fill="none" stroke="#77ddc3" stroke-width="1.4"/></marker>
+    <style>
+
+      .linkar-map text{font: 17px 'DejaVu Sans Mono',monospace;fill:#eff9fc}
+      .linkar-map .caption{font:600 19px 'DejaVu Sans',sans-serif;fill:#9eead8}
+      .linkar-map .small{font-size:15px;fill:#b5cdd7}
+      .linkar-map .node{fill:#162f3c;stroke:#42606e;stroke-width:1.5}
+      .linkar-map .path{stroke:#77ddc3;stroke-width:2;fill:none;marker-end:url(#arrow)}
+      .linkar-map .icon{fill:none;stroke:#8ae5ce;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+    </style>
+  </defs>
+  <rect width="1000" height="340" rx="18" fill="#0c202a"/>
+  <rect width="1000" height="340" rx="18" fill="url(#grid)"/>
+  <g class="path">
+    <path d="M265 110H287Q302 110 302 125V165Q302 180 317 180H345"/>
+    <path d="M265 250H287Q302 250 302 235V195Q302 180 317 180H345"/>
+    <path d="M645 180H669Q684 180 684 165V125Q684 110 699 110H725"/>
+    <path d="M645 180H669Q684 180 684 195V235Q684 250 699 250H725"/>
+  </g>
+  <text class="caption" x="32" y="41">Template + input</text>
+  <text class="caption" x="352" y="41">Editable workspace</text>
+  <text class="caption" x="732" y="41">Result + record</text>
+  <rect data-node="0" class="node" x="32" y="62" width="233" height="96" rx="10"/>
+  <rect data-node="0" class="node" x="32" y="202" width="233" height="96" rx="10"/>
+  <path class="icon" d="M51 85h26v21H51z M57 91l4 4-4 4m8 0h6M51 227h17l8 8v17H51z M68 227v8h8m-19 6h12m-12 5h8"/>
+  <text x="89" y="102">fastq_stats</text>
+  <text class="small" x="51" y="134">Shared script</text>
+  <text x="89" y="246">sample.fastq</text>
+  <text class="small" x="51" y="276">Two test reads</text>
+  <rect data-node="1" x="352" y="62" width="293" height="236" rx="12" fill="#123d40" stroke="#77ddc3" stroke-width="1.6"/>
+  <path d="M352 116H645" stroke="#38746e"/>
+  <text x="374" y="96" style="fill:#9ef5db">$ linkar render</text>
+  <path class="icon" d="M376 143h10l4 5h16v16h-30z M388 177V267m0-60h18m-18 30h18m-18 30h18"/>
+  <text x="418" y="163">fastq_stats/</text>
+  <text x="418" y="212" style="fill:#ffdc94">run.sh</text>
+  <text x="418" y="242">script.sh</text>
+  <text x="418" y="272">results/</text>
+  <rect data-node="2" class="node" x="732" y="62" width="236" height="112" rx="10"/>
+  <text class="small" x="751" y="90">$ bash run.sh</text>
+  <text x="751" y="123">summary.txt</text>
+  <text x="751" y="151" style="fill:#ffdc94">reads=2</text>
+  <rect data-node="3" class="node" x="732" y="202" width="236" height="96" rx="10"/>
+  <text class="small" x="751" y="235">$ linkar collect</text>
+  <text x="751" y="272">project.yaml</text>
+</svg>

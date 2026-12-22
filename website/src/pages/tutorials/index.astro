@@ -8,6 +8,7 @@ const tutorialHref = (slug: string) => `${import.meta.env.BASE_URL}tutorials/${s
 const bySlug = new Map(tutorials.map((entry) => [entry.id, entry]));
 const pathname = Astro.url.pathname;
 const route = [
+  "first-run",
   "getting-started",
   "packs-and-scope",
   "managing-git-backed-packs",
@@ -17,7 +18,7 @@ const groups = [
   {
     title: "Use A Shared Pack",
     description: "Start here when you want to install a pack, attach it to local work, and understand pack scope.",
-    slugs: ["getting-started", "packs-and-scope", "managing-git-backed-packs"],
+    slugs: ["first-run", "getting-started", "packs-and-scope", "managing-git-backed-packs"],
   },
   {
     title: "Author Packs",

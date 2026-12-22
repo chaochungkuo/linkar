@@ -21,7 +21,12 @@ export const docsNav: DocsNavGroup[] = [
         description: "See how a team shares scripts, reviews settings and traces a result.",
       },
       {
-        title: "Quickstart",
+        title: "First run",
+        href: "tutorials/first-run/",
+        description: "Inspect a launcher and check a report with two test reads.",
+      },
+      {
+        title: "Connect two scripts",
         href: "tutorials/getting-started/",
         description: "Pass a file between two scripts and repeat the handoff with another input.",
       },

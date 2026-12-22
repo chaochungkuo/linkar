@@ -2,58 +2,66 @@
 import BaseLayout from "../layouts/BaseLayout.astro";
 import DocsSidebar from "../components/DocsSidebar.astro";
 
+import diagram from "../assets/linkar-run.svg?raw";
+
 const base = import.meta.env.BASE_URL;
 const steps = [
   {
-    label: "Run",
-    command: 'linkar run produce_message --message "Batch 42 ready"',
-    file: "produce_message/results/message.txt",
-    content: "Batch 42 ready",
-    note: "The first script writes a message. Linkar records which directory contains the result.",
+    label: "Input",
+    command: "cat sample.fastq",
+    file: "sample.fastq · first record",
+    content: "@read1\nACGT\n+\n!!!!",
+    note: "The example pack includes two short reads. Its fastq_stats template wraps a Bash script that counts four lines per read.",
   },
   {
     label: "Render",
-    command: "linkar render consume_message --binding default",
-    file: "consume_message/run.sh · excerpt",
-    content: 'export RESULTS_DIR=/work/demo/.linkar/runs/produce_message_001/results\nexec "./script.sh"',
-    note: "The pack supplies the input path. Open the generated launcher and check it before you run anything.",
+    command: "linkar render fastq_stats --input-fastq ./sample.fastq --sample-name pilot",
+    file: "fastq_stats/run.sh · excerpt",
+    content: 'export INPUT_FASTQ=/work/study/sample.fastq\nexport SAMPLE_NAME=pilot\nexec "./script.sh"',
+    note: "Check the path and sample name in the launcher. You can edit the local copy while your team keeps using the shared template.",
   },
   {
-    label: "Execute",
-    command: "(cd consume_message && bash run.sh)",
-    file: "consume_message/results/consumed.txt",
-    content: "consumed: Batch 42 ready",
-    note: "Bash runs the reviewed script. It reads the first file and writes a new one in its own folder.",
+    label: "Run",
+    command: "(cd fastq_stats && bash run.sh)",
+    file: "fastq_stats/results/summary.txt",
+    content: "sample=pilot\nreads=2",
+    note: "The launcher runs the script with Bash. The summary contains the sample name you supplied and the count from the file.",
   },
   {
-    label: "Trace",
-    command: "linkar collect ./consume_message\nlinkar inspect run consume_message --format json",
-    file: "param_provenance.results_dir · excerpt",
-    content: '{ "source": "binding", "template": "produce_message", "output": "results_dir" }',
-    note: "After checking the result, record the manual run. The metadata tells your colleague where the input came from.",
+    label: "Collect",
+    command: "linkar collect ./fastq_stats\nlinkar status",
+    file: "Recorded state",
+    content: "fastq_stats_001: completed",
+    note: "Check the summary before collecting. Linkar records the state you report. Use --state failed if the script failed.",
   },
 ];
 const routes = [
+  ["Connect two scripts", "Let a pack select a previous result for the next step.", "tutorials/getting-started/"],
   ["Wrap an existing script", "Declare inputs and outputs, then test the template locally.", "tutorials/authoring-script-sh/"],
   ["Share a pack with your team", "Distribute templates through Git and control updates.", "tutorials/managing-git-backed-packs/"],
   ["Pick up an existing analysis", "Adopt earlier runs and inspect their results.", "explanations/project-lifecycle/"],
   ["Connect an AI agent", "Use structured responses through MCP or the local HTTP API.", "tutorials/using-linkar-from-agents/"],
 ];
 ---
-<BaseLayout title="Linkar · Reusable scripts, editable runs" description="Follow a result between two scripts, inspect the generated launcher and trace its input with Linkar.">
+<BaseLayout title="Linkar · From shared scripts to editable runs" description="Follow a sample from input to report. See the Bash launcher, check the result and inspect a local project record.">
   <div class="docs-page-shell">
     <DocsSidebar currentPath={Astro.url.pathname} />
     <main class="start">
-      <h1 id="overview">Share a script.<br />Keep each run editable.</h1>
-      <p class="intro">Linkar turns your team’s scripts into working directories. It fills in file paths, writes a launcher you can review and records which inputs produced each result.</p>
+      <h1 id="overview">From shared scripts<br />to editable runs</h1>
+      <p class="intro">Linkar prepares a folder for each analysis. Review the inputs, run the script with your own tools and keep a record of what produced each result.</p>
       <div class="actions">
-        <a class="primary" href={base+"tutorials/getting-started/"}>Try the example <span aria-hidden="true">→</span></a>
+        <a class="primary" href={base+"tutorials/first-run/"}>Try the example <span aria-hidden="true">→</span></a>
         <a href={base+"explanations/cli-reference/"}>CLI reference</a>
       </div>
-      <section id="project-model" aria-labelledby="example">
-        <h2 id="example">One file, two scripts</h2>
-        <p>Follow a message through a sample project. Choose a step to see what changes on disk.</p>
+      <section id="project-model" aria-label="Interactive example of a local analysis">
         <div class="walk">
+          <div class="diagram"><Fragment set:html={diagram} /></div>
+          <div class="compact-map" aria-hidden="true">
+            <div data-node="0">fastq_stats + sample.fastq</div>
+            <div data-node="1">fastq_stats/run.sh</div>
+            <div data-node="2">results/summary.txt</div>
+            <div data-node="3">project.yaml</div>
+          </div>
           <div class="choices" aria-label="Example steps" role="group" hidden>
             {steps.map(({label}, i) => <button type="button" aria-pressed={i===0} aria-controls="transcript">{label}</button>)}
           </div>
@@ -61,7 +69,7 @@ const routes = [
             {steps.map(({command, file, content, note}) => (
               <div class="step">
                 <div class="screen">
-                  <div class="location">/work/demo</div>
+                  <div class="location">/work/study</div>
                   <pre>{command.split("\n").map(line => <span class="line"><b aria-hidden="true">$ </b>{line}</span>)}</pre>
                   <div class="location output">{file}</div>
                   <pre class="value">{content}</pre>
@@ -71,11 +79,11 @@ const routes = [
             ))}
           </div>
         </div>
-        <a class="source" href="https://github.com/chaochungkuo/linkar/tree/main/examples/packs/chaining">View both scripts and the binding on GitHub ↗</a>
+        <a class="source" href="https://github.com/chaochungkuo/linkar/tree/main/examples/packs/basic/templates/fastq_stats">View the script and sample data on GitHub ↗</a>
       </section>
       <section id="installation">
         <h2>Run it locally</h2>
-        <p>Install with pipx, then follow the <a href={base+"tutorials/getting-started/"}>quickstart</a> to get the example pack. The demo uses Git, Bash and Python 3.9+.</p>
+        <p>Install with pipx, then follow the <a href={base+"tutorials/first-run/"}>quickstart</a> to get the example pack. The demo uses Git, Bash, awk and Python 3.9+.</p>
         <div class="install"><code>pipx install git+https://github.com/chaochungkuo/linkar.git</code><button type="button" hidden>Copy</button></div>
       </section>
       <section id="documentation">
@@ -100,11 +108,14 @@ const routes = [
   const buttons = choices.querySelectorAll("button");
   const steps = document.querySelectorAll<HTMLElement>(".step");
   function show(index: number) {
+    document.querySelectorAll<HTMLElement>("[data-node]").forEach(node => {
+      node.classList.toggle("lit", node.dataset.node === String(index));
+    });
     steps.forEach((step, i) => { step.hidden = i !== index; });
     buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
   }
   buttons.forEach((button, i) => button.addEventListener("click", () => show(i)));
-  show(0);
+  show(1);
   choices.hidden = false;
   const copy = document.querySelector<HTMLButtonElement>(".install button")!;
   if (navigator.clipboard) {
@@ -122,15 +133,29 @@ const routes = [
 </script>
 
 <style>
-  .start { width: 100%; max-width: 990px; margin: 0 auto; padding: clamp(2rem,5vw,5rem) clamp(1.15rem,5vw,5rem); min-width: 0; }
-  h1 { font-size: clamp(2.2rem,4.7vw,4.1rem); line-height: 1.04; letter-spacing: -.05em; margin: 0; max-width: none; }
+  .start { width: 100%; max-width: 990px; margin: 0 auto; padding: clamp(2rem,3.8vw,3.8rem) clamp(1.15rem,4vw,4rem); min-width: 0; }
+  h1 { font-size: clamp(2.1rem,4.2vw,3.7rem); line-height: 1.04; letter-spacing: -.05em; margin: 0; max-width: none; }
   p { color: var(--muted); line-height: 1.6; margin: .55rem 0 1.2rem; }
-  .intro { font-size: clamp(1.08rem,1.5vw,1.26rem); max-width: 59ch; margin: 1.2rem 0 1.5rem; }
+  .intro { font-size: clamp(1.08rem,1.5vw,1.26rem); max-width: 65ch; margin: 1.2rem 0 1.5rem; }
   a { color: var(--accent-strong); text-underline-offset: .2em; font-weight: 600; }
   .actions, footer { display: flex; flex-wrap: wrap; align-items: center; gap: 1.45rem; }
   .primary { display: inline-flex; gap: 1rem; text-decoration: none; color: var(--bg); background: var(--accent-strong); border-radius: .45rem; padding: .8rem 1.15rem; }
   .primary:hover { background: var(--ink); }
   section { margin-top: 3rem; }
+  #project-model { margin-top: 2rem; }
+  .diagram { background: #0c202a; }
+  .diagram :global(svg) { display: block; width: 100%; height: auto; }
+  .diagram :global(.lit) { stroke: #f9cd76; stroke-width: 3px; }
+  .compact-map { display: none; }
+  @media(max-width: 680px) {
+    .diagram { display: none; }
+    .compact-map { display: grid; background: #0c202a; color: #b6d4da; padding: 1.15rem; font: .85rem/1.5 var(--mono); }
+    .compact-map div { position: relative; padding: .36rem 0 .36rem 1.3rem; }
+    .compact-map div::before { content: ""; position: absolute; left: 0; top: .7rem; width: .5rem; height: .5rem; border: 1px solid; border-radius: 50%; }
+    .compact-map div:not(:last-child)::after { content: ""; position: absolute; left: .26rem; top: 1.35rem; height: 1.28rem; border-left: 1px solid #649a9b; }
+    .compact-map .lit { color: #ffdc94; }
+    .compact-map .lit::before { background: currentColor; }
+  }
   h2 { font-size: clamp(1.45rem,2.4vw,1.9rem); letter-spacing: -.03em; margin: 0; }
   .walk { border: 1px solid var(--line); border-radius: .75rem; overflow: hidden; background: var(--panel-soft); }
   .choices:not([hidden]) { display: grid; grid-template-columns: repeat(4,1fr); }
@@ -146,6 +171,12 @@ const routes = [
   .screen .value, .line b { color: #83e6ce; }
   .line { display: block; }
   .step p { margin: 0; padding: 1rem 1.4rem; color: var(--muted-strong); }
+  @media(min-width: 780px) {
+    .screen { display: grid; grid-template-columns: 1fr 1.1fr; grid-template-rows: auto 1fr; gap: .45rem 1.6rem; }
+    .screen .location { grid-row: 1; }
+    .screen .output { padding: 0; border: none; margin: 0; }
+    .screen pre { margin: 0; min-height: 5.2rem; min-width: 0; }
+  }
   .source { display: inline-block; margin-top: 1rem; font-size: .92rem; }
   .install { display: flex; gap: .75rem; align-items: center; padding: .85rem 1rem; background: var(--panel-soft); border-radius: .45rem; }
   .install code { background: transparent; border: 0; padding: 0; overflow-wrap: anywhere; }
