@@ -626,6 +626,16 @@ def staged_file_record(source_path: Path, target: Path, output_dir: Path) -> dic
     }
 
 
+def _copy_staged_file(source: Path, target: Path) -> None:
+    if source.resolve() == target.resolve():
+        return
+    if target.is_symlink():
+        raise OSError("Refusing to overwrite a symbolic link")
+    if target.exists() and source.samefile(target):
+        return
+    shutil.copy2(source, target)
+
+
 def localize_render_params(
     template: TemplateSpec,
     resolved_params: dict[str, Any],
@@ -649,7 +659,7 @@ def localize_render_params(
             if source_path.is_file():
                 target = localized_render_path(output_dir, key, source_path)
                 try:
-                    shutil.copy2(source_path, target)
+                    _copy_staged_file(source_path, target)
                 except OSError as exc:
                     raise ExecutionError(
                         f"Could not copy staged file parameter '{key}' into the rendered bundle: "
@@ -667,7 +677,7 @@ def localize_render_params(
                 if source_path.is_file():
                     target = localized_render_path(output_dir, key, source_path, index=idx)
                     try:
-                        shutil.copy2(source_path, target)
+                        _copy_staged_file(source_path, target)
                     except OSError as exc:
                         raise ExecutionError(
                             f"Could not copy staged file parameter '{key}' item {idx} into the rendered bundle: "

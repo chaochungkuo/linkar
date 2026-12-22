@@ -163,3 +163,7 @@ params:
 If a staged template file already has the same basename, the localized bound file overwrites it.
 
 That is why a rendered `samplesheet.csv` can replace a bundled fallback file cleanly.
+
+For `stage: copy`, a rerun can point at the reviewed file already at its
+destination in the workspace. Linkar records its checksum and uses it in place.
+It refuses to copy a different input through an existing destination symlink.

@@ -1595,6 +1595,14 @@ def test_run_stage_copy_tracks_execution_snapshot(tmp_path: Path) -> None:
     assert record["execution_sha256"] == record["render_sha256"]
     assert record["snapshot_path"] == "./input.txt"
 
+    local = outdir / "input.txt"
+    local.write_text("reviewed")
+    result = run_template(template, params={"samplesheet": str(local)}, outdir=outdir)
+    assert (outdir / "results/copy.txt").read_text() == "reviewed"
+    meta = json.loads(Path(result["meta"]).read_text())
+    assert meta["param_provenance"]["samplesheet"]["staged_file"]["original_path"] == str(local)
+    assert local.read_text() == "reviewed"
+
 
 def test_reused_command_launcher_preserves_edits_and_resets_flags(tmp_path: Path) -> None:
     template = tmp_path / "demo"
