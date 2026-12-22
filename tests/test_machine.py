@@ -382,3 +382,23 @@ def test_invalid_requests_fail_before_workspace_creation(request_file, field, va
     result = run_cli(request_file, "prepare")
     assert result.returncode == 1 and json.loads(result.stdout)["ok"] is False
     assert not Path(doc["workspace"]).exists()
+
+
+def test_machine_sensitive_parameter_redacts_records_and_logs(request_file):
+    doc = document(request_file)
+    pack = Path(doc["pack"])
+    template = pack / "templates" / "demo"
+    spec = yaml.safe_load((template / "linkar_template.yaml").read_text())
+    spec["params"]["token"] = {"type": "str", "required": True}
+    (template / "linkar_template.yaml").write_text(yaml.safe_dump(spec))
+    (pack / "linkar_usage.yaml").write_text("templates:\n  demo:\n    sensitive_params: [token]\n")
+    with (template / "script.sh").open("a") as script:
+        script.write('printf "%s\\n" "$TOKEN"\n')
+    doc["params"]["token"] = "machine-secret-value"
+    prepare(doc)
+    assert execute(doc)["state"] == "succeeded"
+    workspace = Path(doc["workspace"])
+    for path in (workspace / ".linkar").rglob("*"):
+        if path.is_file():
+            assert b"machine-secret-value" not in path.read_bytes()
+    assert "[REDACTED]" in (workspace / ".linkar/machine/stdout.log").read_text()

@@ -236,3 +236,26 @@ linkar collect /path/to/rendered_dir
 
 That updates the run's registered metadata JSON and, when the rendered artifact belongs to a project, also updates
 its recorded outputs in `project.yaml`.
+
+## Optional agent usage guidance
+
+A pack can include `linkar_usage.yaml` alongside `linkar_pack.yaml`. Describe and list responses expose the corresponding template's guidance as `usage` when present. The file is optional, and `linkar pack validate` checks its structure and template references.
+
+```yaml
+templates:
+  upload:
+    recommended_action: render
+    requires_project: true
+    review_files:
+      - run.sh
+      - results/upload_spec.json
+    effects:
+      - Uploads files to an external service
+    sensitive_params:
+      - token
+    examples:
+      - params:
+          dry_run: true
+```
+
+All fields within a template entry are optional. `recommended_action` suggests `render` or `run`. `requires_project` is a boolean, `review_files` names paths relative to a rendered run directory, and `effects` describes possible changes. `sensitive_params` lists declared parameters whose values should be treated as credentials. Examples are partial parameter mappings and must omit sensitive parameters. These fields describe intended use and do not by themselves enforce execution policy. Template authors should avoid embedding credentials in defaults, source code, or outputs.

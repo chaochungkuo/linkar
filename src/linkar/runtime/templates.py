@@ -8,6 +8,7 @@ from linkar.errors import AssetResolutionError, TemplateValidationError
 from linkar.runtime.config import get_active_global_pack_entry, global_pack_entries
 from linkar.runtime.models import PackEntry, Project, TemplateSpec
 from linkar.runtime.projects import get_active_pack_entry, load_project, project_pack_entries, discover_project
+from linkar.runtime.usage import USAGE_FILENAME, load_template_usage
 from linkar.runtime.shared import (
     find_template_spec_path,
     load_yaml,
@@ -302,8 +303,11 @@ def list_templates(
             if key in seen:
                 continue
             seen.add(key)
+            usage = (load_template_usage(load_template(child))
+                     if (asset.root / USAGE_FILENAME).exists() else None)
             templates.append(
                 {
+                    **({"usage": usage} if usage is not None else {}),
                     "id": template_id,
                     "description": spec.get("description"),
                     "version": spec.get("version"),
@@ -341,7 +345,9 @@ def describe_template(
         pack_assets=combined_pack_assets,
         preferred_pack_ref=preferred_pack_ref,
     )
+    usage = load_template_usage(template)
     return {
+        **({"usage": usage} if usage is not None else {}),
         "id": template.id,
         "description": template.description,
         "version": template.version,
