@@ -1109,10 +1109,15 @@ def execute_subprocess(
     verbose: bool = False,
     secrets: list[str] | None = None,
     discard_output: bool = False,
+    log_dir: Path | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Any, Any]:
     started_at = utc_now()
-    log_root = (Path(env["LINKAR_PROJECT_DIR"]) / ".linkar" / "logs" /
-                env.get("LINKAR_INSTANCE_ID", "execution")) if env.get("LINKAR_PROJECT_DIR") else cwd / ".linkar" / "logs"
+    if log_dir is not None:
+        log_root = log_dir
+    elif env.get("LINKAR_PROJECT_DIR"):
+        log_root = Path(env["LINKAR_PROJECT_DIR"]) / ".linkar" / "logs" / env.get("LINKAR_INSTANCE_ID", "execution")
+    else:
+        log_root = cwd / ".linkar" / "logs"
     log_root.mkdir(parents=True, exist_ok=True)
     if verbose and should_use_pty_for_verbose_output():
         master_fd, slave_fd = pty.openpty()
@@ -2033,6 +2038,7 @@ def test_template(
     completed, started_at, finished_at = execute_subprocess(
         command,
         cwd=template.root,
+        log_dir=linkar_dir / "logs",
         env=env,
         verbose=verbose,
         discard_output=sensitive_output(template),

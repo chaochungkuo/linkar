@@ -326,3 +326,7 @@ linkar discover projects --query study --limit 5 --format json
 
 Source names depend on the provider. Queries return names, paths and modification
 times. Treat matches as candidates and check the intended project before adoption.
+
+Template tests still execute from the template source directory. Linkar stores
+test logs under `.linkar/logs/` in each test workspace alongside its runtime
+record. A shared pack checkout does not need to hold these logs.

@@ -2640,6 +2640,7 @@ printf '%s\n' "${NAME}" > "${LINKAR_RESULTS_DIR}/name.txt"
         """#!/usr/bin/env bash
 set -euo pipefail
 test -d "${LINKAR_TEST_DIR}"
+echo isolated-log
 test -d "${LINKAR_RESULTS_DIR}"
 test -d "${LINKAR_TESTDATA_DIR}"
 cp "${LINKAR_TESTDATA_DIR}/fixture.txt" "${LINKAR_RESULTS_DIR}/copied.txt"
@@ -2651,6 +2652,8 @@ cp "${LINKAR_TESTDATA_DIR}/fixture.txt" "${LINKAR_RESULTS_DIR}/copied.txt"
     assert completed.returncode == 0, completed.stderr
     workspace = Path(completed.stdout.strip())
     assert (workspace / "results" / "copied.txt").read_text().strip() == "fixture"
+    assert not (template / ".linkar").exists()
+    assert "isolated-log" in (workspace / ".linkar/logs/stdout.log").read_text()
     runtime = json.loads((workspace / ".linkar" / "runtime.json").read_text())
     assert runtime["success"] is True
 
