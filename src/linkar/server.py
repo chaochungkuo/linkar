@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, unquote
 from wsgiref.simple_server import make_server
 
 from linkar import __version__
+from linkar.runtime.discovery import discover
 from linkar.runtime.project_operations import change_project, project_status
 from linkar.assets import resolve_asset_refs
 from linkar.core import (
@@ -465,6 +466,8 @@ def v1_routes_document() -> list[dict[str, object]]:
         {"path": "/v1/health", "method": "GET", "kind": "health", "role": "none", "description": "Lightweight health check."},
         {"path": "/v1/schema", "method": "GET", "kind": "schema", "role": "read", "description": "Canonical route and capability document for agents."},
         {"path": "/v1/docs", "method": "GET", "kind": "docs", "role": "read", "description": "Live HTML documentation for the running local API server."},
+        {"path": "/v1/discovery", "method": "GET", "kind": "discovery", "role": "read", "description": "List operator-configured discovery sources."},
+        {"path": "/v1/discovery/{source}", "method": "GET", "kind": "discovery", "role": "read", "description": "Find directories by query with limit 1–100."},
         {"path": "/v1/projects", "method": "POST", "kind": "project_status", "role": "execute", "description": "Create a project with parent, name and optional adopt paths.", "required": ["parent", "name"], "optional": ["adopt"]},
         {"path": "/v1/projects/current:adopt", "method": "POST", "kind": "project_status", "role": "execute", "description": "Import a batch of run paths into project.", "required": ["project", "adopt"]},
         {"path": "/v1/projects/current/status", "method": "GET", "kind": "project_status", "role": "read", "description": "Recorded states and current workspace and metadata availability."},
@@ -699,6 +702,14 @@ def make_app(*, api_tokens: dict[str, set[str]] | None = None) -> WSGIApp:
                     "200 OK",
                     v1_docs_html(identity, auth_enabled=bool(configured_tokens)),
                 )
+
+            if method == "GET" and (raw_path == "/v1/discovery" or raw_path.startswith("/v1/discovery/")):
+                source = raw_path[len("/v1/discovery/"):] or None
+                try:
+                    limit = int(query_value(query, "limit") or "20")
+                except ValueError as exc:
+                    raise ParameterResolutionError("limit must be an integer from 1 to 100") from exc
+                return success_response(start_response, discover(source, query_value(query, "query") or "", limit))
 
             if method == "GET" and raw_path == "/v1/projects/current/status":
                 return success_response(start_response, project_status(query_value(query, "project")))

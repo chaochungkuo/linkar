@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from linkar.runtime.discovery import discover
 from linkar.runtime.project_operations import change_project, project_status
 from linkar.mcp_tools import (
     collect_run_outputs_tool,
@@ -35,6 +36,10 @@ def _require_mcp() -> Any:
 def build_server() -> Any:
     FastMCP = _require_mcp()
     mcp = FastMCP("Linkar")
+
+    @mcp.tool(description="List configured sources or find recent matching directories. Omit source to check availability.")
+    def linkar_discover(source: str | None = None, query: str = "", limit: int = 20) -> dict[str, Any]:
+        return discover(source, query, limit)
 
     @mcp.tool(description="Create a named project under parent. Optionally adopt existing run directories.")
     def linkar_create_project(parent: str, name: str, adopt: list[str] | None = None) -> dict[str, Any]:

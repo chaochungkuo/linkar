@@ -266,3 +266,17 @@ does not poll schedulers, run bindings, inspect output contents or read logs.
 The equivalent MCP tools are `linkar_create_project(parent, name, adopt)`,
 `linkar_adopt_run(project, adopt)` and `linkar_project_status(project)`.
 Use trusted clients and limit filesystem access to the service account's workload.
+
+## Optional directory discovery
+
+Call `GET /v1/discovery` or MCP `linkar_discover()` to list source names and
+descriptions. If `enabled` is false, supply paths explicitly. When enabled,
+`GET /v1/discovery/projects?query=study&limit=5` and
+`linkar_discover(source="projects", query="study", limit=5)` return the same
+matches. The default limit is 20 and the allowed range is 1–100.
+
+The server operator selects one trusted local Python file through
+`LINKAR_DISCOVERY_PROVIDER`. The client cannot choose a script or filesystem root.
+The provider runs with the operator's permissions. Enable it only for readers
+allowed to see these directory names and paths. Python isolated mode controls
+imports and does not sandbox provider code.

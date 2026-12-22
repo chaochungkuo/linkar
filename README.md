@@ -51,6 +51,11 @@ server.
 
 ## Project checks and automation
 
+Use `linkar discover` to check for an optional directory catalog. When enabled,
+`linkar discover SOURCE --query TEXT` finds candidates through the operator's
+configured provider. The same catalog is available at `GET /v1/discovery` and
+MCP `linkar_discover`. Paths can always be supplied explicitly.
+
 Run `linkar status` in a project to see recorded states and missing paths. Use
 `linkar status --format json` for scripts. The report excludes parameters and logs.
 For automation, `POST /v1/projects` creates a named project under a parent directory.

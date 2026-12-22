@@ -746,3 +746,40 @@ def test_sensitive_usage_preview_redacts_response_and_preserves_resolve_token(tm
     assert preview["template"]["usage"]["sensitive_params"] == ["token"]
     assert preview["resolved_params"]["token"] == "[REDACTED]"
     assert tokens[preview["resolve_token"]]["params"]["token"] == "private-token-value"
+
+
+def test_opt_in_discovery_http_and_cli(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+    from linkar.cli import app as cli
+
+    monkeypatch.delenv("LINKAR_DISCOVERY_PROVIDER", raising=False)
+    app = make_app(api_tokens={"reader": {"read"}})
+    headers = {"HTTP_AUTHORIZATION": "Bearer reader"}
+
+    def get(path="", query=""):
+        return call_app(app, method="GET", path="/v1/discovery" + path, query=query, headers=headers)
+
+    assert get()[2]["data"]["enabled"] is False
+    assert get("/projects")[0].startswith("400")
+    provider = tmp_path / "trusted.py"
+    provider.write_text("""
+import sys, json
+request = json.load(sys.stdin)
+if request["source"] is None:
+    print(json.dumps([{"name":"projects","description":"Example projects"}]))
+elif request["source"] == "projects":
+    print(json.dumps([{"name":request["query"],"path":"/example","mtime":"2026","private":"omit"}]*2))
+else:
+    print("malformed")
+""")
+    monkeypatch.setenv("LINKAR_DISCOVERY_PROVIDER", str(provider))
+    assert call_app(app, method="GET", path="/v1/discovery")[0].startswith("401")
+    assert get()[2]["data"]["items"][0]["name"] == "projects"
+    for path, query in [("/../x", ""), ("/projects", "limit=-1"), ("/projects", "limit=no")]:
+        assert get(path, query)[0].startswith("400")
+    assert get("/unknown")[2]["ok"] is False
+    report = get("/projects", "query=study&limit=1")[2]["data"]
+    assert report["items"] == [{"name": "study", "path": "/example", "mtime": "2026"}]
+    result = CliRunner().invoke(cli, ["discover", "projects", "--query", "study", "--limit", "1",
+                                      "--format", "json"])
+    assert result.exit_code == 0 and json.loads(result.output) == report

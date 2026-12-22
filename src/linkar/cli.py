@@ -9,6 +9,7 @@ from pathlib import Path
 from click.shell_completion import get_completion_class
 
 from linkar import __version__
+from linkar.runtime.discovery import discover
 from linkar.cli_support.common import (
     load_project_or_discover,
     handle_linkar_errors,
@@ -111,6 +112,26 @@ def app(ctx: click.Context) -> None:
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())
         ctx.exit(0)
+
+
+@app.command("discover")
+@click.argument("source", required=False)
+@click.option("--query", default="", help="Filter matches by name.")
+@click.option("--limit", default=20, type=click.IntRange(1, 100), show_default=True)
+@click.option("--format", "output_format", type=click.Choice(["rich", "json", "yaml"]), default="rich")
+@handle_linkar_errors
+def discover_command(source: str | None, query: str, limit: int, output_format: str, ui: CliUI) -> None:
+    """List configured discovery sources or matching directories."""
+    report = discover(source, query, limit)
+    if output_format != "rich":
+        ui.print_data(report, format=output_format)
+    elif not report["enabled"]:
+        ui.print_text("Discovery disabled. Set LINKAR_DISCOVERY_PROVIDER to a trusted Python file.")
+    elif not report["items"]:
+        ui.print_text("No matches.")
+    else:
+        for item in report["items"]:
+            ui.print_text(f"{item['name']}\t{item.get('path') or item.get('description')}")
 
 
 @app.command("status")

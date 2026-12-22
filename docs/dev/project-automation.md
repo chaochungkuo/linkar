@@ -35,3 +35,18 @@ does not poll schedulers, run bindings, inspect output contents or read logs.
 The equivalent MCP tools are `linkar_create_project(parent, name, adopt)`,
 `linkar_adopt_run(project, adopt)` and `linkar_project_status(project)`.
 Use trusted clients and limit filesystem access to the service account's workload.
+
+## Optional catalog protocol
+
+Set `LINKAR_DISCOVERY_PROVIDER` to one trusted, absolute Python script path in the
+CLI, HTTP server or MCP process environment. The `read` role can query it. Linkar
+invokes the script with the current Python interpreter and `-I`, with a 30-second
+timeout. The script runs with the host's permissions and must be read-only.
+Use a provider compatible with the host Python version and dependencies.
+
+The provider reads one JSON object from standard input with `source`, `query`
+and `limit`. A null source lists sources as an array of objects containing
+`name` and `description`. A named source returns matching directories with
+`name`, `path` and `mtime`. All fields are strings. Write only the JSON array to
+standard output. Reject unknown sources and constrain paths to approved roots.
+Linkar filters response fields, caps results at 100 and suppresses provider stderr.
