@@ -19,7 +19,7 @@ from typing import Any
 
 from linkar import __version__
 from linkar.assets import resolve_asset_refs
-from linkar.errors import ExecutionError, ProjectValidationError, TemplateValidationError
+from linkar.errors import ExecutionError, ParameterResolutionError, ProjectValidationError, TemplateValidationError
 from linkar.runtime.bindings import (
     load_binding_config,
     resolve_bound_outdir,
@@ -47,6 +47,7 @@ from linkar.runtime.shared import (
 )
 from linkar.runtime.templates import combined_configured_pack_entries, load_template
 from linkar.runtime.process_output import BoundedLog, OutputTail
+from linkar.runtime.usage import REDACTED, redact, redact_params, secret_values, sensitive_names, sensitive_output
 
 
 def next_instance_id(template_id: str, project: Project | None = None) -> str:
@@ -351,6 +352,15 @@ def resolve_param_placeholders(
         rendered = updated
 
 
+def rendered_assignment(key: str, value: Any, sensitive: set[str], *, export: bool = True) -> str:
+    name = env_key(key) if export else key
+    prefix = "export " if export else ""
+    if key in sensitive and value not in (None, "", []):
+        source = env_key(key)
+        return f'{prefix}{name}="${{{source}:?Set {source} before running}}"'
+    return f"{prefix}{name}={shlex.quote(format_env_value(value))}"
+
+
 def render_launcher(
     launcher_path: Path,
     template: TemplateSpec,
@@ -373,8 +383,9 @@ def render_launcher(
         lines.append(f"export LINKAR_PACK_ROOT={shlex.quote(str(template.pack_root))}")
     if project_obj is not None:
         lines.append(f"export LINKAR_PROJECT_DIR={shlex.quote(str(project_obj.root))}")
+    sensitive = sensitive_names(template)
     for key, value in sorted(resolved_params.items()):
-        lines.append(f"export {env_key(key)}={shlex.quote(format_env_value(value))}")
+        lines.append(rendered_assignment(key, value, sensitive))
     if template.run_command is not None:
         command = resolve_param_placeholders(template.run_command, resolved_params, for_render=False)
         lines.append(f"exec bash -lc {shlex.quote(command)}")
@@ -394,6 +405,7 @@ def render_entry_script(
     resolved_params: dict[str, Any],
     instance_id: str,
     project_obj: Project | None,
+    sensitive: set[str],
 ) -> Path:
     original_text = script_path.read_text(encoding="utf-8")
     original_lines = original_text.splitlines()
@@ -419,7 +431,7 @@ def render_entry_script(
     if project_obj is not None:
         lines.append(f"export LINKAR_PROJECT_DIR={shlex.quote(str(project_obj.root))}")
     for key, value in sorted(resolved_params.items()):
-        lines.append(f"export {env_key(key)}={shlex.quote(format_env_value(value))}")
+        lines.append(rendered_assignment(key, value, sensitive))
     lines.append("")
     lines.extend(original_lines[body_start:])
     script_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -501,7 +513,8 @@ def execute_optional_render_command(
         instance_id,
         project_obj,
     )
-    return execute_subprocess(["bash", "-lc", command], cwd=output_dir, env=env, verbose=verbose)
+    return execute_subprocess(["bash", "-lc", command], cwd=output_dir, env=env, verbose=verbose,
+                              secrets=secret_values(template, resolved_params), discard_output=sensitive_output(template))
 
 
 def write_render_script(
@@ -511,7 +524,11 @@ def write_render_script(
     instance_id: str,
     project_obj: Project | None,
     output_dir: Path,
+    *,
+    sensitive: set[str] | None = None,
 ) -> Path:
+    if sensitive is None:
+        sensitive = sensitive_names(template)
     lines = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
@@ -535,7 +552,7 @@ def write_render_script(
             )
         for key in used_keys:
             value = resolved_params[key]
-            lines.append(f"{key}={shlex.quote(format_env_value(value))}")
+            lines.append(rendered_assignment(key, value, sensitive, export=False))
         if used_keys:
             lines.extend(
                 [
@@ -554,6 +571,7 @@ def write_render_script(
                 resolved_params,
                 instance_id,
                 project_obj,
+                sensitive,
             )
         lines.extend(
             [
@@ -567,7 +585,7 @@ def write_render_script(
         if project_obj is not None:
             lines.append(f"export LINKAR_PROJECT_DIR={shlex.quote(str(project_obj.root))}")
         for key, value in sorted(resolved_params.items()):
-            lines.append(f"export {env_key(key)}={shlex.quote(format_env_value(value))}")
+            lines.append(rendered_assignment(key, value, sensitive))
         lines.append(f'exec "./{entry_name}"')
     script_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     script_path.chmod(0o755)
@@ -878,6 +896,9 @@ def prepare_template_execution(
             warnings,
             existing_binding_ref,
         ) = load_existing_render_bundle_context(existing_meta_path)
+        for name in sensitive_names(template):
+            if resolved_params.get(name) == REDACTED:
+                raise ParameterResolutionError(f"Missing required param: {name}")
         # Flags are one-shot CLI actions, not persistent configuration. A bare
         # follow-up run must not repeat an earlier --prepare, --new, or similar
         # action merely because the rendered bundle metadata recorded it.
@@ -921,6 +942,7 @@ def prepare_template_execution(
             True,
         )
 
+    sensitive_names(template)
     resolved_params, param_provenance, warnings = resolve_params_detailed_with_warnings(
         template,
         cli_params=params,
@@ -1085,6 +1107,8 @@ def execute_subprocess(
     cwd: Path,
     env: dict[str, str],
     verbose: bool = False,
+    secrets: list[str] | None = None,
+    discard_output: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], Any, Any]:
     started_at = utc_now()
     log_root = (Path(env["LINKAR_PROJECT_DIR"]) / ".linkar" / "logs" /
@@ -1094,7 +1118,7 @@ def execute_subprocess(
         master_fd, slave_fd = pty.openpty()
         os.set_blocking(master_fd, False)
         stdout_chunks = OutputTail()
-        log = BoundedLog(log_root / "stdout.log")
+        log = BoundedLog(log_root / "stdout.log", secrets, discard=discard_output)
         try:
             process = subprocess.Popen(
                 command,
@@ -1125,7 +1149,8 @@ def execute_subprocess(
                         break
                     had_output = True
                     text = chunk.decode(errors="replace")
-                    stdout_chunks.append(text)
+                    if not discard_output:
+                        stdout_chunks.append(text)
                     log.append(chunk)
                     sys.stdout.write(text)
                     sys.stdout.flush()
@@ -1133,6 +1158,7 @@ def execute_subprocess(
                 break
 
         os.close(master_fd)
+        log.finish()
 
         finished_at = utc_now()
         completed = subprocess.CompletedProcess(
@@ -1153,7 +1179,7 @@ def execute_subprocess(
     )
     stdout_chunks = OutputTail()
     stderr_chunks = OutputTail()
-    logs = [BoundedLog(log_root / name) for name in ("stdout.log", "stderr.log")]
+    logs = [BoundedLog(log_root / name, secrets, discard=discard_output) for name in ("stdout.log", "stderr.log")]
 
     def pump(stream: Any, sink: Any, chunks: OutputTail, log: BoundedLog) -> None:
         if stream is None:
@@ -1163,14 +1189,17 @@ def execute_subprocess(
             while True:
                 data = stream.read1(16384)
                 if not data:
+                    log.finish()
                     final = decoder.decode(b"", final=True)
-                    chunks.append(final)
+                    if not discard_output:
+                        chunks.append(final)
                     if verbose:
                         sink.write(final)
                         sink.flush()
                     break
                 line = decoder.decode(data)
-                chunks.append(line)
+                if not discard_output:
+                    chunks.append(line)
                 log.append(data)
                 if verbose:
                     sink.write(line)
@@ -2006,6 +2035,7 @@ def test_template(
         cwd=template.root,
         env=env,
         verbose=verbose,
+        discard_output=sensitive_output(template),
     )
 
     runtime_path = linkar_dir / "runtime.json"
@@ -2072,6 +2102,8 @@ def run_template(
         refresh=refresh,
     )
 
+    secrets = secret_values(template, resolved_params)
+    safe_params = redact_params(template, resolved_params)
     meta_path, runtime_path = run_record_paths(output_dir, project_obj, instance_id)
     if project_obj is not None and template.run_mode == "render" and output_dir == display_dir:
         stale_runs = _stale_duplicate_path_runs(
@@ -2104,12 +2136,17 @@ def run_template(
         command = build_run_command(template, output_dir, resolved_params, instance_id, project_obj)
         execution_command = command
     refresh_staged_file_provenance({"param_provenance": param_provenance}, output_dir)
+    command = redact(command, secrets)
+    warnings = redact(warnings, secrets)
+    param_provenance = redact(param_provenance, secrets)
+    outdir_provenance = redact(outdir_provenance, secrets)
     write_json(runtime_path, {"command": command, "cwd": str(output_dir),
                               "state": "running", "success": None, "returncode": None,
                               "started_at": utc_now().isoformat(), "finished_at": None})
     try:
         completed, started_at, finished_at = execute_subprocess(
-            execution_command, cwd=output_dir, env=env, verbose=verbose,
+            execution_command, cwd=output_dir, env=env, verbose=verbose, secrets=secrets,
+            discard_output=sensitive_output(template),
         )
     except BaseException:
         # A caller interruption does not prove that every child process exited.
@@ -2129,13 +2166,13 @@ def run_template(
             "started_at": started_at.isoformat(),
             "finished_at": finished_at.isoformat(),
             "duration_seconds": (finished_at - started_at).total_seconds(),
-            "stdout": completed.stdout,
-            "stderr": completed.stderr,
+            "stdout": redact(completed.stdout, secrets),
+            "stderr": redact(completed.stderr, secrets),
             "warnings": warnings,
         },
     )
 
-    outputs = collect_outputs(template, output_dir)
+    outputs = redact(collect_outputs(template, output_dir), secrets)
     state = "completed" if completed.returncode == 0 else "failed"
     write_json(
         meta_path,
@@ -2143,7 +2180,7 @@ def run_template(
             "template": template.id,
             "template_version": template.version,
             "instance_id": instance_id,
-            "params": resolved_params,
+            "params": safe_params,
             "param_provenance": param_provenance,
             "declared_outputs": declared_outputs_or_default(template.outputs),
             "cleanup": template.cleanup,
@@ -2183,7 +2220,7 @@ def run_template(
             instance_id=instance_id,
             outdir=output_dir,
             display_outdir=display_dir,
-            params=resolved_params,
+            params=safe_params,
             outputs=outputs,
             meta_path=meta_path,
             state=state,
@@ -2218,6 +2255,7 @@ def render_template(
     outdir: str | Path | None = None,
     pack_refs: str | Path | list[str | Path] | None = None,
     binding_ref: str | Path | None = None,
+    verbose: bool = False,
 ) -> dict[str, Any]:
     (
         project_obj,
@@ -2244,6 +2282,11 @@ def render_template(
         action="render",
     )
     resolved_params = localize_render_params(template, resolved_params, param_provenance, output_dir)
+    secrets = secret_values(template, resolved_params)
+    safe_params = redact_params(template, resolved_params)
+    warnings = redact(warnings, secrets)
+    param_provenance = redact(param_provenance, secrets)
+    outdir_provenance = redact(outdir_provenance, secrets)
 
     launcher_command = [
         str(
@@ -2257,13 +2300,15 @@ def render_template(
             ).resolve()
         )
     ]
+    if secrets:
+        Path(launcher_command[0]).chmod(0o700)
     render_hook_result = execute_optional_render_command(
         template,
         resolved_params,
         instance_id,
         project_obj,
         output_dir,
-        verbose=template.run_verbose_by_default,
+        verbose=verbose,
     )
     if render_hook_result is None:
         started_at = utc_now()
@@ -2295,6 +2340,7 @@ def render_template(
                 stderr=completed.stderr,
             )
 
+    runtime_command = redact(runtime_command, secrets)
     meta_path, runtime_path = run_record_paths(output_dir, project_obj, instance_id)
     write_json(
         runtime_path,
@@ -2306,8 +2352,8 @@ def render_template(
             "started_at": started_at.isoformat(),
             "finished_at": finished_at.isoformat(),
             "duration_seconds": (finished_at - started_at).total_seconds(),
-            "stdout": completed.stdout,
-            "stderr": completed.stderr,
+            "stdout": redact(completed.stdout, secrets),
+            "stderr": redact(completed.stderr, secrets),
             "warnings": warnings,
         },
     )
@@ -2317,7 +2363,7 @@ def render_template(
             f"See {runtime_path}"
         )
 
-    outputs = collect_outputs(template, output_dir) if template.render_command is not None else {}
+    outputs = redact(collect_outputs(template, output_dir), secrets) if template.render_command is not None else {}
 
     write_json(
         meta_path,
@@ -2325,7 +2371,7 @@ def render_template(
             "template": template.id,
             "template_version": template.version,
             "instance_id": instance_id,
-            "params": resolved_params,
+            "params": safe_params,
             "param_provenance": param_provenance,
             "declared_outputs": declared_outputs_or_default(template.outputs),
             "cleanup": template.cleanup,
@@ -2363,7 +2409,7 @@ def render_template(
             instance_id=instance_id,
             outdir=output_dir,
             display_outdir=display_dir,
-            params=resolved_params,
+            params=safe_params,
             outputs=outputs,
             meta_path=meta_path,
             state="rendered",

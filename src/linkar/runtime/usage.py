@@ -15,7 +15,7 @@ from linkar.runtime.shared import format_env_value, parse_param_value
 
 USAGE_FILENAME = "linkar_usage.yaml"
 REDACTED = "[REDACTED]"
-FIELDS = {"recommended_action", "requires_project", "review_files", "effects", "sensitive_params", "examples"}
+FIELDS = {"recommended_action", "requires_project", "review_files", "effects", "sensitive_params", "examples", "sensitive_output"}
 
 
 def _usage_entries(pack_root: Path | None) -> dict[str, Any]:
@@ -46,8 +46,9 @@ def _validate_entry(template: TemplateSpec, entry: Any) -> dict[str, Any]:
             invalid(str(key), "Unknown usage field")
     if "recommended_action" in entry and entry["recommended_action"] not in ("render", "run"):
         invalid("recommended_action", "Expected render or run")
-    if "requires_project" in entry and type(entry["requires_project"]) is not bool:
-        invalid("requires_project", "Expected a boolean")
+    for field in ("requires_project", "sensitive_output"):
+        if field in entry and type(entry[field]) is not bool:
+            invalid(field, "Expected a boolean")
     for field in ("effects", "review_files", "sensitive_params"):
         items = entry.get(field, [])
         if not isinstance(items, list) or not all(isinstance(item, str) and item.strip() for item in items):
@@ -126,7 +127,8 @@ def sensitive_names(template: TemplateSpec) -> set[str]:
 
 def redact_params(template: TemplateSpec, params: dict[str, Any]) -> dict[str, Any]:
     names = sensitive_names(template)
-    return {key: REDACTED if key in names else value for key, value in params.items()}
+    return {key: REDACTED if key in names and value not in (None, "", []) else value
+            for key, value in params.items()}
 
 
 def secret_values(template: TemplateSpec, params: dict[str, Any]) -> list[str]:
@@ -157,3 +159,7 @@ def redact(value: Any, secrets: list[str]) -> Any:
     if isinstance(value, list):
         return [redact(item, secrets) for item in value]
     return value
+
+
+def sensitive_output(template: TemplateSpec) -> bool:
+    return (load_template_usage(template) or {}).get("sensitive_output", False)

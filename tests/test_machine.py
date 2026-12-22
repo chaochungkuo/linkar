@@ -402,3 +402,4 @@ def test_machine_sensitive_parameter_redacts_records_and_logs(request_file):
         if path.is_file():
             assert b"machine-secret-value" not in path.read_bytes()
     assert "[REDACTED]" in (workspace / ".linkar/machine/stdout.log").read_text()
+    assert "machine-secret-value" not in (workspace / "run.sh").read_text()

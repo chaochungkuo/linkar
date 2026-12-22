@@ -1614,3 +1614,73 @@ def test_reused_command_launcher_preserves_edits_and_resets_flags(tmp_path: Path
         assert launcher.read_text() == edited_text
         assert (launcher.parent / "results/flag.txt").read_text() == "false"
         assert (launcher.parent / "results/edit.txt").read_text() == "edited"
+
+
+def test_sensitive_params_and_generated_output_are_not_persisted(tmp_path: Path, capsys) -> None:
+    pack = tmp_path / "pack"
+    template = pack / "templates" / "secret_demo"
+    template.mkdir(parents=True)
+    (template / "linkar_template.yaml").write_text(
+        "id: secret_demo\nparams:\n  token: {type: str, required: true}\nrun: {entry: script.sh}\n"
+    )
+    script = template / "script.sh"
+    script.write_text('#!/bin/bash\nset -e\nprintf "%s\\n" "$TOKEN" generated-password"-value"\n')
+    script.chmod(0o755)
+    (pack / "linkar_usage.yaml").write_text(
+        "templates:\n  secret_demo:\n    sensitive_params: [token]\n    sensitive_output: true\n"
+    )
+    project = init_project(tmp_path / "project")
+    result = run_template(template, params={"token": "private-token-value"}, project=project, verbose=True)
+    terminal = capsys.readouterr().out
+    assert "private-token-value" in terminal and "generated-password-value" in terminal
+    metadata = json.loads(Path(result["meta"]).read_text())
+    assert metadata["params"]["token"] == "[REDACTED]"
+    for path in (project.parent / ".linkar").rglob("*"):
+        if path.is_file():
+            assert b"private-token-value" not in path.read_bytes()
+            assert b"generated-password-value" not in path.read_bytes()
+    assert "private-token-value" not in project.read_text()
+    assert json.loads(Path(result["runtime"]).read_text())["stdout"] == ""
+
+
+def test_rendered_sensitive_params_require_reentry_for_reuse(tmp_path: Path) -> None:
+    from linkar.errors import ParameterResolutionError
+
+    pack = tmp_path / "pack"
+    template = pack / "templates" / "secret_demo"
+    template.mkdir(parents=True)
+    (template / "linkar_template.yaml").write_text(
+        "id: secret_demo\nparams:\n  token: {type: str, required: true}\nrun: {entry: script.sh, mode: render}\n"
+    )
+    script = template / "script.sh"
+    script.write_text('#!/bin/bash\nset -e\nprintf "%s\\n" "$TOKEN"\n')
+    script.chmod(0o755)
+    (pack / "linkar_usage.yaml").write_text("templates:\n  secret_demo:\n    sensitive_params: [token]\n")
+    project = init_project(tmp_path / "project")
+    result = render_template(template, params={"token": "private-token-value"}, project=project)
+    assert json.loads(Path(result["meta"]).read_text())["params"]["token"] == "[REDACTED]"
+    launcher = Path(result["outdir"], "run.sh")
+    assert launcher.stat().st_mode & 0o777 == 0o700
+    assert "private-token-value" not in launcher.read_text()
+    with pytest.raises(ParameterResolutionError, match="Missing required param: token"):
+        run_template(template, project=project)
+
+
+def test_run_command_sensitive_launcher_reads_environment(tmp_path: Path) -> None:
+    template = tmp_path / "pack" / "templates" / "credentials"
+    template.mkdir(parents=True)
+    (template / "linkar_template.yaml").write_text(
+        "id: credentials\nparams:\n  token: {type: str, required: true}\n"
+        "run:\n  command: 'printf \"%s\\n\" \"${param:token}\"'\n"
+    )
+    (template.parents[1] / "linkar_usage.yaml").write_text(
+        "templates:\n  credentials:\n    sensitive_params: [token]\n"
+    )
+    result = render_template(template, params={"token": "private-token-value"}, outdir=tmp_path / "render")
+    launcher = Path(result["outdir"]) / "run.sh"
+    assert "private-token-value" not in launcher.read_text()
+    completed = subprocess.run(
+        ["bash", str(launcher)], cwd=launcher.parent, env={**os.environ, "TOKEN": "manual-value"},
+        capture_output=True, text=True, check=True,
+    )
+    assert completed.stdout.strip() == "manual-value"

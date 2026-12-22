@@ -32,8 +32,9 @@ class OutputTail:
 
 class BoundedLog:
     """Keep the most recent two chunks of a stream, with bounded disk and memory."""
-    def __init__(self, path: Path, secrets: list[str] | None = None):
+    def __init__(self, path: Path, secrets: list[str] | None = None, *, discard: bool = False):
         self.path = path
+        self.discard = discard
         self.written = path.stat().st_size if path.exists() else 0
         self.total = 0
         self.error = None
@@ -43,6 +44,8 @@ class BoundedLog:
 
     def append(self, data: bytes) -> None:
         self.total += len(data)
+        if self.discard:
+            return
         if self.pattern is None:
             self._write(data)
             return

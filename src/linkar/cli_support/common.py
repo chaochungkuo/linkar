@@ -21,6 +21,7 @@ from linkar.core import (
     unique_assets,
 )
 from linkar.errors import LinkarError, ParameterResolutionError, ProjectValidationError
+from linkar.runtime.usage import sensitive_names
 from linkar.runtime.templates import combined_configured_pack_entries
 from linkar.ui import CliUI
 
@@ -90,10 +91,10 @@ def help_for_param(name: str, spec: dict[str, Any]) -> str:
     return f"{summary}\n{description}"
 
 
-def prompt_for_param(name: str, spec: dict[str, Any]) -> Any:
+def prompt_for_param(name: str, spec: dict[str, Any], *, hidden: bool = False) -> Any:
     param_type = spec.get("type", "str")
     label = name.replace("_", " ")
-    return click.prompt(label, type=click_type_for_param(param_type))
+    return click.prompt(label, type=click_type_for_param(param_type), hide_input=hidden)
 
 
 def can_prompt() -> bool:
@@ -112,9 +113,10 @@ def execute_with_optional_prompts(
     action: str = "run",
     verbose: bool = False,
     refresh: bool = False,
+    stream_output: bool = True,
 ):
     template, _ = load_template_for_cli(template_ref, project=project, pack_refs=pack_refs)
-    effective_verbose = verbose or template.run_verbose_by_default
+    effective_verbose = stream_output and (verbose or template.run_verbose_by_default)
     pending_params = dict(params)
     prompted: set[str] = set()
     execute = render_template if action == "render" else run_template
@@ -127,9 +129,9 @@ def execute_with_optional_prompts(
                 "outdir": outdir,
                 "pack_refs": pack_refs,
                 "binding_ref": binding_ref,
+                "verbose": effective_verbose,
             }
             if action == "run":
-                execute_kwargs["verbose"] = effective_verbose
                 execute_kwargs["refresh"] = refresh
             return execute(
                 template_ref,
@@ -142,7 +144,7 @@ def execute_with_optional_prompts(
             missing_key = str(exc)[len(prefix) :]
             if missing_key in prompted or missing_key not in template.params:
                 raise
-            pending_params[missing_key] = prompt_for_param(missing_key, template.params[missing_key])
+            pending_params[missing_key] = prompt_for_param(missing_key, template.params[missing_key], hidden=missing_key in sensitive_names(template))
             prompted.add(missing_key)
 
 

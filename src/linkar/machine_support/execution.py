@@ -19,7 +19,7 @@ from linkar.runtime.bindings import resolve_params_detailed_with_warnings
 from linkar.runtime.runs import collect_outputs_from_declared, write_render_script
 from linkar.runtime.shared import atomic_write_text, env_key, format_env_value, utc_now, write_json
 from linkar.runtime.templates import load_template
-from linkar.runtime.usage import redact, redact_params, sensitive_values, sensitive_names
+from linkar.runtime.usage import redact, redact_params, sensitive_values, sensitive_names, sensitive_output
 from linkar.runtime.process_output import BoundedLog
 from .request import MachineError, bundle_hashes, canonical_hash, copy_tree, read_regular_json, read_regular_text, sha256, verify_revision
 
@@ -157,13 +157,14 @@ def prepare(document: dict[str, Any]) -> dict[str, Any]:
             frozen.append({"path": str(target), "sha256": item["sha256"], "param": key})
         # Snapshot helper files as well as the template. Machine mode does not
         # resolve mutable global packs or execute binding functions.
+        discard_output = sensitive_output(template)
         template = replace(template, pack_root=root(document) / "pack")
         launcher = write_render_script(workspace / "run.sh", template, resolved,
-                                       document["execution_id"], None, workspace)
+                                       document["execution_id"], None, workspace, sensitive=sensitive)
         if sensitive:
             launcher.chmod(0o700)
         prepared_params = {**resolved, **{key: safe_params[key] for key in sensitive if key in safe_params}}
-        prepared = {"params": prepared_params, "sensitive_params": sorted(sensitive), "frozen_inputs": frozen,
+        prepared = {"params": prepared_params, "sensitive_params": sorted(sensitive), "sensitive_output": discard_output, "frozen_inputs": frozen,
                     "command": ["bash", str(launcher)], "outputs": template.outputs,
                     "cleanup": template.cleanup, "template_version": template.version,
                     "bundle": bundle_hashes(workspace)}
@@ -259,7 +260,7 @@ def execute(document: dict[str, Any]) -> dict[str, Any]:
             if received:
                 terminate(received[-1][0], None)
             transition(document, "running", pid=process.pid)
-            logs = [BoundedLog(root(document) / name, secrets) for name in ("stdout.log", "stderr.log")]
+            logs = [BoundedLog(root(document) / name, secrets, discard=prepared.get("sensitive_output", False)) for name in ("stdout.log", "stderr.log")]
             threads = [threading.Thread(target=log.pump, args=(stream,), daemon=True)
                        for log, stream in zip(logs, (process.stdout, process.stderr))]
             for thread in threads:
